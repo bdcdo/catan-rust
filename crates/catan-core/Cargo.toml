@@ -6,6 +6,14 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+# The two benches below are `harness = false` and are driven by criterion, which
+# takes `--output-format bencher`. The lib and the integration tests use the
+# libtest harness, which rejects that flag — so `cargo bench -p catan-core --
+# --output-format bencher`, the command bench.yml runs, fails before criterion
+# is reached unless they are excluded here.
+[lib]
+bench = false
+
 # Hard rule: catan-core has ZERO runtime dependencies.
 # No `rand` (see src/rng.rs), no `once_cell` (topology tables are `const fn`).
 [dependencies]
@@ -16,9 +24,10 @@ criterion = { version = "0.7", default-features = false, features = [
     "cargo_bench_support",
 ] }
 
-[features]
-default = []
-# Replaces bounds-checked topology table indexing with get_unchecked on the hot
-# path. Debug builds keep the checked path regardless, and a proptest compares
-# the two. Only enable after profiling says bounds checks matter.
-unsafe_indexing = []
+[[bench]]
+name = "engine"
+harness = false
+
+[[bench]]
+name = "playout"
+harness = false

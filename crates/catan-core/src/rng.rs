@@ -1,0 +1,222 @@
+//! PCG-XSH-RR 64/32: 64 bits of state, 32 bits of output.
+//!
+//! The design document called for Xoshiro256++, but that needs `[u64; 4]` —
+//! 32 bytes — which pushes `GameState` past the 320-byte ceiling. PCG's single
+//! `u64` fits, and its quality is far beyond what dice rolls and uniform action
+//! choice require.
+//!
+//! The generator lives inside `GameState` so that any game replays exactly from
+//! its seed. Policies get their own, separate stream: entangling the two would
+//! make state evolution depend on who was choosing, not just on the action
+//! sequence.
+
+const MULT: u64 = 6_364_136_223_846_793_005;
+const INC: u64 = 1_442_695_040_888_963_407;
+
+/// Scatter a user-supplied seed so that 0, 1, 2 give unrelated streams.
+#[inline]
+pub const fn seed_state(seed: u64) -> u64 {
+    let mut z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+#[inline]
+pub fn next_u32(state: &mut u64) -> u32 {
+    let old = *state;
+    *state = old.wrapping_mul(MULT).wrapping_add(INC);
+    let xorshifted = (((old >> 18) ^ old) >> 27) as u32;
+    let rot = (old >> 59) as u32;
+    xorshifted.rotate_right(rot)
+}
+
+/// A uniform value in `0..n`, by Lemire's multiply-shift.
+///
+/// One multiply and a shift, versus a division for `%`. The bias is at most
+/// `n / 2^32`, which for the values used here (at most a few hundred) is under
+/// 1e-7 — orders of magnitude below the noise floor of any experiment this
+/// engine will run. `below_unbiased` exists for the uniformity tests.
+#[inline]
+pub fn below(state: &mut u64, n: u32) -> u32 {
+    debug_assert!(n > 0);
+    ((next_u32(state) as u64 * n as u64) >> 32) as u32
+}
+
+/// Rejection-sampled, exactly uniform. Used by tests that assert uniformity, so
+/// that they measure the die and not the reduction.
+#[inline]
+pub fn below_unbiased(state: &mut u64, n: u32) -> u32 {
+    debug_assert!(n > 0);
+    let zone = u32::MAX - (u32::MAX % n) - (n - 1);
+    loop {
+        let r = next_u32(state);
+        if r <= zone {
+            return r % n;
+        }
+    }
+}
+
+/// Two six-sided dice. Returns the sum, 2..=12.
+#[inline]
+pub fn roll_2d6(state: &mut u64) -> u8 {
+    (below(state, 6) + below(state, 6)) as u8 + 2
+}
+
+/// Draw one card from a deck held as counts, returning its kind.
+///
+/// Picking kind `i` with probability `count[i] / total` is distributionally
+/// identical to taking the top card off a uniformly shuffled deck. Returns
+/// `None` when the deck is empty.
+#[inline]
+pub fn draw_weighted<const K: usize>(state: &mut u64, counts: &mut [u8; K]) -> Option<u8> {
+    let total: u32 = counts.iter().map(|&c| c as u32).sum();
+    if total == 0 {
+        return None;
+    }
+    let mut pick = below(state, total);
+    for (i, c) in counts.iter_mut().enumerate() {
+        let n = *c as u32;
+        if pick < n {
+            *c -= 1;
+            return Some(i as u8);
+        }
+        pick -= n;
+    }
+    unreachable!("weighted draw fell through a non-empty deck")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cards::{DEV_DECK_SIZE, DEV_DECK_START};
+
+    #[test]
+    fn is_deterministic() {
+        let mut a = seed_state(42);
+        let mut b = seed_state(42);
+        for _ in 0..1000 {
+            assert_eq!(next_u32(&mut a), next_u32(&mut b));
+        }
+    }
+
+    #[test]
+    fn nearby_seeds_diverge_immediately() {
+        // Without the SplitMix scatter, seeds 1 and 2 would produce almost the
+        // same first output, and per-game seeds are consecutive in practice.
+        let (mut a, mut b) = (seed_state(1), seed_state(2));
+        let (x, y) = (next_u32(&mut a), next_u32(&mut b));
+        assert_ne!(x, y);
+        assert!(
+            (x ^ y).count_ones() > 5,
+            "seeds 1 and 2 produced suspiciously similar first outputs"
+        );
+    }
+
+    #[test]
+    fn below_stays_in_range() {
+        let mut s = seed_state(7);
+        for n in 1..=64u32 {
+            for _ in 0..500 {
+                assert!(below(&mut s, n) < n);
+                assert!(below_unbiased(&mut s, n) < n);
+            }
+        }
+    }
+
+    /// The reason `below` is allowed to be the biased-but-cheap one: at the
+    /// values this engine uses, its output is indistinguishable from the
+    /// rejection-sampled version. This is the test `below_unbiased` exists for.
+    #[test]
+    fn below_is_indistinguishable_from_the_unbiased_reduction() {
+        const N: u32 = 200_000;
+        // 6 is the die; 19 and 37 are around the largest action counts seen.
+        for n in [6u32, 19, 37] {
+            let mut fast = seed_state(3);
+            let mut exact = seed_state(3);
+            let mut hist_fast = vec![0u32; n as usize];
+            let mut hist_exact = vec![0u32; n as usize];
+            for _ in 0..N {
+                hist_fast[below(&mut fast, n) as usize] += 1;
+                hist_exact[below_unbiased(&mut exact, n) as usize] += 1;
+            }
+            let expect = N as f64 / n as f64;
+            // Four sigma of a binomial with p = 1/n, plus a floor for small n.
+            let tol = 4.0 * expect.sqrt() + 20.0;
+            for v in 0..n as usize {
+                assert!(
+                    (hist_fast[v] as f64 - expect).abs() < tol,
+                    "below({n}) is not uniform at {v}: {} vs {expect:.0}",
+                    hist_fast[v]
+                );
+                assert!(
+                    (hist_exact[v] as f64 - expect).abs() < tol,
+                    "below_unbiased({n}) is not uniform at {v}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn two_dice_are_triangular() {
+        // 100k rolls is enough to see the shape without being a slow test.
+        let mut s = seed_state(99);
+        let mut hist = [0u32; 13];
+        const N: u32 = 100_000;
+        for _ in 0..N {
+            let r = roll_2d6(&mut s);
+            assert!((2..=12).contains(&r));
+            hist[r as usize] += 1;
+        }
+        // Expected proportions are k/36 for the usual k.
+        let weights = [0, 0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1];
+        for r in 2..=12usize {
+            let expect = N as f64 * weights[r] as f64 / 36.0;
+            let got = hist[r] as f64;
+            assert!(
+                (got - expect).abs() < 4.0 * expect.sqrt() + 20.0,
+                "roll {r}: expected about {expect:.0}, got {got}"
+            );
+        }
+        assert_eq!(hist[0], 0);
+        assert_eq!(hist[1], 0);
+    }
+
+    #[test]
+    fn weighted_draw_empties_the_deck_exactly() {
+        let mut s = seed_state(5);
+        let mut deck = DEV_DECK_START;
+        let mut drawn = [0u32; 5];
+        for _ in 0..DEV_DECK_SIZE {
+            let k = draw_weighted(&mut s, &mut deck).expect("deck should not be empty yet");
+            drawn[k as usize] += 1;
+        }
+        assert_eq!(deck, [0; 5], "the deck must be exactly emptied");
+        assert!(draw_weighted(&mut s, &mut deck).is_none());
+        for k in 0..5 {
+            assert_eq!(drawn[k], DEV_DECK_START[k] as u32);
+        }
+    }
+
+    #[test]
+    fn weighted_draw_matches_the_deck_proportions() {
+        // Draw one card from a full deck many times; the distribution of the
+        // first card must match the deck composition.
+        let mut s = seed_state(11);
+        let mut hist = [0u32; 5];
+        const N: u32 = 200_000;
+        for _ in 0..N {
+            let mut deck = DEV_DECK_START;
+            let k = draw_weighted(&mut s, &mut deck).unwrap();
+            hist[k as usize] += 1;
+        }
+        for k in 0..5 {
+            let expect = N as f64 * DEV_DECK_START[k] as f64 / DEV_DECK_SIZE as f64;
+            let got = hist[k] as f64;
+            assert!(
+                (got - expect).abs() < 5.0 * expect.sqrt(),
+                "dev kind {k}: expected about {expect:.0}, got {got}"
+            );
+        }
+    }
+}

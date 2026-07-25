@@ -1,0 +1,53 @@
+name: bench
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The absolute floor. Self-contained, and the one that actually blocks.
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      # The real target is 2000 games/s on a quiet core. A shared runner is not
+      # a quiet core, so CI checks a lower floor; local development keeps the
+      # design number. The metrics print either way, so the log is a record.
+      - name: M2 throughput gate
+        env:
+          CATAN_GATE: "1200"
+        run: cargo test --profile bench --test throughput_gate -- --ignored --nocapture
+
+  # Relative regression tracking. Criterion on a shared runner is noisy, so this
+  # comments on pull requests and only fails on the default branch.
+  criterion:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run benchmarks
+        run: cargo bench -p catan-core -- --output-format bencher | tee bench.txt
+
+      - uses: benchmark-action/github-action-benchmark@v1
+        with:
+          tool: cargo
+          output-file-path: bench.txt
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          # History lives on gh-pages; the branch is created on first run.
+          auto-push: ${{ github.event_name == 'push' }}
+          alert-threshold: "130%"
+          comment-on-alert: true
+          fail-on-alert: ${{ github.event_name == 'push' }}

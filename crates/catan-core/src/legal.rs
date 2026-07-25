@@ -1,0 +1,338 @@
+//! The legal action set: six bitmasks, no allocation, 48 bytes.
+//!
+//! Generation is in `rules::generate`. This file is the container and the
+//! indexing scheme: how a set of masks turns into a count, and how the k-th
+//! action is selected without materialising a list.
+
+use crate::action::*;
+use crate::cards::N_RESOURCES;
+use crate::state::N_PLAYERS;
+
+pub mod flag {
+    pub const ROLL: u32 = 0;
+    pub const END_TURN: u32 = 1;
+    pub const BUY_DEV: u32 = 2;
+    pub const PLAY_KNIGHT: u32 = 3;
+    pub const PLAY_ROAD_BUILDING: u32 = 4;
+    pub const PLAY_YEAR_OF_PLENTY: u32 = 5;
+    pub const PLAY_MONOPOLY: u32 = 6;
+    pub const DISCARD: u32 = 7;
+    /// Bits 8..=12: pick resource 0..=4.
+    pub const CHOOSE_RESOURCE: u32 = 8;
+    /// Bits 13..=16: steal from seat 0..=3.
+    pub const STEAL_FROM: u32 = 13;
+    pub const SKIP: u32 = 17;
+    pub const N_FLAGS: u32 = 18;
+}
+
+/// Flag bit index to the action it stands for.
+const FLAG_ACTION: [Action; flag::N_FLAGS as usize] = {
+    let mut t = [Action::new(K_SKIP, 0); flag::N_FLAGS as usize];
+    t[flag::ROLL as usize] = Action::new(K_ROLL, 0);
+    t[flag::END_TURN as usize] = Action::new(K_END_TURN, 0);
+    t[flag::BUY_DEV as usize] = Action::new(K_BUY_DEV, 0);
+    t[flag::PLAY_KNIGHT as usize] = Action::new(K_PLAY_KNIGHT, 0);
+    t[flag::PLAY_ROAD_BUILDING as usize] = Action::new(K_PLAY_ROAD_BUILDING, 0);
+    t[flag::PLAY_YEAR_OF_PLENTY as usize] = Action::new(K_PLAY_YEAR_OF_PLENTY, 0);
+    t[flag::PLAY_MONOPOLY as usize] = Action::new(K_PLAY_MONOPOLY, 0);
+    t[flag::DISCARD as usize] = Action::new(K_DISCARD, 0);
+    let mut r = 0u8;
+    while (r as usize) < N_RESOURCES {
+        t[flag::CHOOSE_RESOURCE as usize + r as usize] = Action::new(K_CHOOSE_RESOURCE, r);
+        r += 1;
+    }
+    let mut p = 0u8;
+    while (p as usize) < N_PLAYERS {
+        t[flag::STEAL_FROM as usize + p as usize] = Action::new(K_STEAL_FROM, p);
+        p += 1;
+    }
+    t[flag::SKIP as usize] = Action::new(K_SKIP, 0);
+    t
+};
+
+/// Reverse of [`FLAG_ACTION`]: the flag bit for a singleton-ish action, or
+/// `None` if the action belongs to one of the mask categories.
+pub const fn flag_of(a: Action) -> Option<u32> {
+    match a.kind() {
+        K_ROLL => Some(flag::ROLL),
+        K_END_TURN => Some(flag::END_TURN),
+        K_BUY_DEV => Some(flag::BUY_DEV),
+        K_PLAY_KNIGHT => Some(flag::PLAY_KNIGHT),
+        K_PLAY_ROAD_BUILDING => Some(flag::PLAY_ROAD_BUILDING),
+        K_PLAY_YEAR_OF_PLENTY => Some(flag::PLAY_YEAR_OF_PLENTY),
+        K_PLAY_MONOPOLY => Some(flag::PLAY_MONOPOLY),
+        K_DISCARD => Some(flag::DISCARD),
+        K_CHOOSE_RESOURCE => Some(flag::CHOOSE_RESOURCE + a.arg() as u32),
+        K_STEAL_FROM => Some(flag::STEAL_FROM + a.arg() as u32),
+        K_SKIP => Some(flag::SKIP),
+        _ => None,
+    }
+}
+
+/// Every action legal right now.
+///
+/// The canonical enumeration order is frozen: settlements ascending, then
+/// cities, roads, robber hexes, bank trades, then flags by bit index. Search,
+/// replay and the PyO3 layer all depend on it being stable.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct LegalActions {
+    /// Intersections where a settlement may be built.
+    pub settlements: u64,
+    /// Intersections where a settlement may be upgraded to a city.
+    pub cities: u64,
+    /// Edges where a road may be built.
+    pub roads: u128,
+    /// Hexes the robber may move to; 19 bits.
+    pub robber_hex: u32,
+    /// Bit `give * 5 + get` — always at the best rate the player's ports allow.
+    pub bank_trades: u32,
+    /// See [`flag`].
+    pub flags: u32,
+}
+
+const _: () = assert!(size_of::<LegalActions>() == 48);
+
+impl LegalActions {
+    pub const EMPTY: LegalActions = LegalActions {
+        settlements: 0,
+        cities: 0,
+        roads: 0,
+        robber_hex: 0,
+        bank_trades: 0,
+        flags: 0,
+    };
+
+    #[inline]
+    pub fn count(&self) -> u32 {
+        self.settlements.count_ones()
+            + self.cities.count_ones()
+            + self.roads.count_ones()
+            + self.robber_hex.count_ones()
+            + self.bank_trades.count_ones()
+            + self.flags.count_ones()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.count() == 0
+    }
+
+    /// The `k`-th legal action in canonical order. `k` must be `< count()`.
+    #[inline]
+    pub fn select(&self, k: u32) -> Action {
+        debug_assert!(k < self.count(), "action index {k} out of range");
+        let mut k = k;
+
+        let c = self.settlements.count_ones();
+        if k < c {
+            return Action::new(
+                K_BUILD_SETTLEMENT,
+                select_bit_u64(self.settlements, k) as u8,
+            );
+        }
+        k -= c;
+
+        let c = self.cities.count_ones();
+        if k < c {
+            return Action::new(K_BUILD_CITY, select_bit_u64(self.cities, k) as u8);
+        }
+        k -= c;
+
+        let c = self.roads.count_ones();
+        if k < c {
+            return Action::new(K_BUILD_ROAD, select_bit_u128(self.roads, k) as u8);
+        }
+        k -= c;
+
+        let c = self.robber_hex.count_ones();
+        if k < c {
+            return Action::new(
+                K_MOVE_ROBBER,
+                select_bit_u64(self.robber_hex as u64, k) as u8,
+            );
+        }
+        k -= c;
+
+        let c = self.bank_trades.count_ones();
+        if k < c {
+            return Action::new(
+                K_MARITIME_TRADE,
+                select_bit_u64(self.bank_trades as u64, k) as u8,
+            );
+        }
+        k -= c;
+
+        FLAG_ACTION[select_bit_u64(self.flags as u64, k) as usize]
+    }
+
+    /// Whether `a` is in this set. Used by the reference cross-check and by
+    /// replay; not on the hot path.
+    pub fn contains(&self, a: Action) -> bool {
+        match a.kind() {
+            K_BUILD_SETTLEMENT => self.settlements & (1u64 << a.arg()) != 0,
+            K_BUILD_CITY => self.cities & (1u64 << a.arg()) != 0,
+            K_BUILD_ROAD => self.roads & (1u128 << a.arg()) != 0,
+            K_MOVE_ROBBER => self.robber_hex & (1u32 << a.arg()) != 0,
+            K_MARITIME_TRADE => self.bank_trades & (1u32 << a.arg()) != 0,
+            _ => match flag_of(a) {
+                Some(b) => self.flags & (1u32 << b) != 0,
+                None => false,
+            },
+        }
+    }
+
+    /// Every legal action, in canonical order. Allocates; tests and tooling
+    /// only.
+    pub fn to_vec(&self) -> Vec<Action> {
+        (0..self.count()).map(|k| self.select(k)).collect()
+    }
+}
+
+/// Index of the `k`-th set bit of `m`, zero-based.
+#[inline]
+pub fn select_bit_u64(m: u64, k: u32) -> u32 {
+    debug_assert!(k < m.count_ones());
+    #[cfg(all(target_arch = "x86_64", target_feature = "bmi2"))]
+    {
+        // pdep deposits a single bit into the k-th set position. Three cycles
+        // on Intel and on Zen 3 and later. It is microcoded and 6-100x slower
+        // on Zen 1/2, which is why `target-cpu=native` is banned in the README:
+        // it would silently select this path there.
+        unsafe { core::arch::x86_64::_pdep_u64(1u64 << k, m).trailing_zeros() }
+    }
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "bmi2")))]
+    {
+        select_bit_u64_portable(m, k)
+    }
+}
+
+/// Portable `select`, and the reference the `pdep` path is tested against.
+#[inline]
+pub fn select_bit_u64_portable(m: u64, k: u32) -> u32 {
+    debug_assert!(k < m.count_ones());
+    let mut m = m;
+    for _ in 0..k {
+        m &= m - 1;
+    }
+    m.trailing_zeros()
+}
+
+#[inline]
+pub fn select_bit_u128(m: u128, k: u32) -> u32 {
+    debug_assert!(k < m.count_ones());
+    let lo = m as u64;
+    let n = lo.count_ones();
+    if k < n {
+        select_bit_u64(lo, k)
+    } else {
+        64 + select_bit_u64((m >> 64) as u64, k - n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rng::{next_u32, seed_state};
+
+    // Size is pinned by the `const _` above, so it cannot be a test.
+
+    #[test]
+    fn pdep_and_portable_agree() {
+        // The insurance policy for the one piece of arch-specific code here.
+        let mut s = seed_state(1234);
+        for _ in 0..10_000 {
+            let m = ((next_u32(&mut s) as u64) << 32) | next_u32(&mut s) as u64;
+            if m == 0 {
+                continue;
+            }
+            let k = next_u32(&mut s) % m.count_ones();
+            assert_eq!(
+                select_bit_u64(m, k),
+                select_bit_u64_portable(m, k),
+                "mask {m:#x}, k {k}"
+            );
+        }
+    }
+
+    #[test]
+    fn select_bit_u128_spans_the_halves() {
+        let m = (1u128 << 3) | (1u128 << 63) | (1u128 << 64) | (1u128 << 71);
+        assert_eq!(select_bit_u128(m, 0), 3);
+        assert_eq!(select_bit_u128(m, 1), 63);
+        assert_eq!(select_bit_u128(m, 2), 64);
+        assert_eq!(select_bit_u128(m, 3), 71);
+    }
+
+    fn sample() -> LegalActions {
+        LegalActions {
+            settlements: (1 << 5) | (1 << 40),
+            cities: 1 << 2,
+            roads: (1u128 << 1) | (1u128 << 70),
+            robber_hex: 1 << 18,
+            bank_trades: 1 << (crate::cards::WOOD * 5 + crate::cards::ORE),
+            flags: (1 << flag::END_TURN) | (1 << flag::SKIP),
+        }
+    }
+
+    #[test]
+    fn enumeration_follows_the_canonical_order() {
+        let la = sample();
+        assert_eq!(la.count(), 9);
+        assert_eq!(
+            la.to_vec(),
+            vec![
+                Action::new(K_BUILD_SETTLEMENT, 5),
+                Action::new(K_BUILD_SETTLEMENT, 40),
+                Action::new(K_BUILD_CITY, 2),
+                Action::new(K_BUILD_ROAD, 1),
+                Action::new(K_BUILD_ROAD, 70),
+                Action::new(K_MOVE_ROBBER, 18),
+                Action::trade(crate::cards::WOOD, crate::cards::ORE),
+                Action::new(K_END_TURN, 0),
+                Action::new(K_SKIP, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn select_and_contains_agree() {
+        let la = sample();
+        let listed = la.to_vec();
+        for a in &listed {
+            assert!(la.contains(*a), "{a:?} was enumerated but not contained");
+        }
+        // And nothing outside the set is contained.
+        for kind in 0..N_KINDS as u8 {
+            for arg in 0..KIND_ARITY[kind as usize] as u8 {
+                let a = Action::new(kind, arg);
+                assert_eq!(
+                    la.contains(a),
+                    listed.contains(&a),
+                    "{a:?} disagreed between contains and enumeration"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_flag_bit_maps_to_a_distinct_action() {
+        let mut seen = std::collections::HashSet::new();
+        for b in 0..flag::N_FLAGS {
+            let la = LegalActions {
+                flags: 1 << b,
+                ..LegalActions::EMPTY
+            };
+            assert_eq!(la.count(), 1);
+            let a = la.select(0);
+            assert_eq!(flag_of(a), Some(b), "flag {b} does not round-trip");
+            assert!(seen.insert(a), "flag {b} duplicates an earlier action");
+        }
+    }
+
+    #[test]
+    fn empty_set_counts_zero() {
+        assert_eq!(LegalActions::EMPTY.count(), 0);
+        assert!(LegalActions::EMPTY.is_empty());
+        assert_eq!(LegalActions::default(), LegalActions::EMPTY);
+    }
+}

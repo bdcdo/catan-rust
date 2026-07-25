@@ -36,7 +36,7 @@ fn edge_graph_is_connected() {
     let mut seen = 1u128;
     let mut frontier = vec![0u8];
     while let Some(e) = frontier.pop() {
-        for n in bits_u128(EDGE_ADJACENT[e as usize]) {
+        for n in bits_u128(edge_adjacent(e)) {
             if seen & (1u128 << n) == 0 {
                 seen |= 1u128 << n;
                 frontier.push(n);
@@ -227,9 +227,9 @@ fn masks_stay_within_their_domains() {
         assert_eq!(INTERSECTION_EDGE_MASK[v] & !MASK_72, 0);
         assert_eq!(block_mask(v as u8) & !MASK_54, 0);
     }
-    for e in 0..N_EDGES {
-        assert_eq!(EDGE_ADJACENT[e] & !MASK_72, 0);
-        assert_eq!(EDGE_END_MASK[e] & !MASK_54, 0);
+    for (e, &ends) in EDGE_END_MASK.iter().enumerate() {
+        assert_eq!(edge_adjacent(e as u8) & !MASK_72, 0);
+        assert_eq!(ends & !MASK_54, 0);
     }
     assert_eq!(BOUNDARY_EDGES & !MASK_72, 0);
 }

@@ -31,13 +31,34 @@ calls `counters::bump(1)`. Without that definition the metric is unfalsifiable.
 The bound, asserted inside `generate()` in every debug build:
 
 ```
-checks <= 2 * n_legal_actions + 16
+checks <= 2 * n_legal_actions + 24
 ```
 
-The additive constant is not slack for sloppiness — it is the fixed per-call
-overhead that no amount of care removes. In `Phase::Roll` there is exactly one
-legal action but there is still a phase dispatch and a knight gate, so a pure
-`2n` bound is unsatisfiable.
+The additive constant is not slack for sloppiness. What the bound really
+asserts is that checks are `O(n)` and never `O(action space)`. A pure `2n`
+bound is unsatisfiable: `Phase::Roll` has exactly one legal action but still
+costs a knight gate. The constant is the enumerated worst case — 22 gates in
+`Phase::Main`, itemised in `counters.rs` — plus a little room.
+
+It earns its keep. The first full run of this assertion found the bank
+availability check sitting inside the maritime trade loop, costing 20 checks
+per decision where 5 would do.
+
+## Where it landed
+
+M0 through M2 are done. One core, Intel Xeon at 2.80 GHz:
+
+| | measured | gate | Catanatron |
+|---|---:|---:|---:|
+| `size_of::<GameState>()` | **304 B** | <= 320 B | 58 µs to copy |
+| random games/s | **9350** | >= 2000 | 26.2 |
+| decisions/s | **9.35 M** | — | — |
+| turns/game | 315.7 | — | ~334 |
+
+`turns/game` matching Catanatron's published figure for random agents is weak
+but real evidence that the rules agree; the differential replay at M3 is what
+will settle it. Full numbers and the profile breakdown are in
+[PERF.md](PERF.md).
 
 ## Design invariants
 
@@ -77,7 +98,7 @@ Recorded here so nobody adds them later without redesigning `LegalActions`:
 | # | Deliverable | Gate |
 |---|---|---|
 | M0 | Static tables + state struct | `size_of::<GameState>() <= 320`, `GameState: Copy` |
-| M1 | Transition + legal action generation | property tests pass; `checks <= 2n + 16` |
+| M1 | Transition + legal action generation | property tests pass; `checks <= 2n + 24` |
 | M2 | Random playout loop | **>= 2000 games/s on one core** |
 | M3 | Differential replay vs Catanatron + KS | 100k games replayed, zero divergence |
 | M4 | Value function + alpha-beta | move choice identical to Catanatron on 10k positions |
