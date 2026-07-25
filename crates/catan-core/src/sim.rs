@@ -86,7 +86,16 @@ pub fn play_game<P: Policies>(
         debug_assert!(n > 0, "no legal action in {:?}", s.phase);
 
         stats.phase_decisions[s.phase.index()] += 1;
-        let k = policies.choose(s.current, &s, board, &la, n);
+        // Nothing to choose means nothing to ask. Here rather than inside
+        // `RandomPolicy` so it holds for every `Policies` implementation by
+        // construction: a policy that consumed randomness on a forced state
+        // would make its stream depend on how many forced states it was shown,
+        // which is exactly what the next commit changes.
+        let k = if n == 1 {
+            0
+        } else {
+            policies.choose(s.current, &s, board, &la, n)
+        };
         debug_assert!(k < n, "policy chose index {k} of {n}");
         rules::apply(&mut s, board, la.select_with(&counts, k));
 
