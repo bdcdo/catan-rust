@@ -22,3 +22,11 @@ default = []
 # path. Debug builds keep the checked path regardless, and a proptest compares
 # the two. Only enable after profiling says bounds checks matter.
 unsafe_indexing = []
+
+[[bench]]
+name = "engine"
+harness = false
+
+[[bench]]
+name = "playout"
+harness = false

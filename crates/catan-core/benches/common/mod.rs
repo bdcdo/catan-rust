@@ -1,0 +1,97 @@
+//! Stable benchmark positions, captured from real playouts.
+//!
+//! Benchmarks against hand-built toy states measure the wrong thing: real
+//! `generate` cost depends on how full the board is and how many resources are
+//! in hand. These snapshots come from an actual deterministic game, so the
+//! numbers move only when the engine does.
+
+#![allow(dead_code)]
+
+use catan_core::action::Action;
+use catan_core::board::Board;
+use catan_core::legal::LegalActions;
+use catan_core::policy::{Policies, RandomPolicy};
+use catan_core::rules;
+use catan_core::state::{GameState, N_PHASES, Phase};
+
+pub struct Corpus {
+    pub board: Board,
+    /// One representative state per phase, or `None` for phases a random game
+    /// never reached.
+    pub by_phase: [Option<GameState>; N_PHASES],
+    /// States sampled by turn number, for early / mid / late `Main` positions.
+    pub by_turn: Vec<(u16, GameState)>,
+    /// `(state, action)` pairs indexed by action kind, all legal.
+    pub by_kind: Vec<Option<(GameState, Action)>>,
+}
+
+impl Corpus {
+    /// Drive a deterministic game and snapshot along the way.
+    pub fn build(seed: u64) -> Corpus {
+        let board = Board::standard();
+        let mut policies = RandomPolicy::seats(seed);
+        let mut by_phase: [Option<GameState>; N_PHASES] = [None; N_PHASES];
+        let mut by_turn: Vec<(u16, GameState)> = Vec::new();
+        let mut by_kind: Vec<Option<(GameState, Action)>> = vec![None; catan_core::action::N_KINDS];
+        // Turn 8 is the first non-setup turn; earlier ones never reach Main.
+        let mut want_turns = vec![8u16, 20, 40, 70, 140];
+
+        let mut s = GameState::new(seed, &board);
+        while s.phase != Phase::GameOver {
+            let la = rules::generate(&s);
+            let n = la.count();
+
+            if by_phase[s.phase.index()].is_none() {
+                by_phase[s.phase.index()] = Some(s);
+            }
+            if s.phase == Phase::Main {
+                // Snapshot at the first Main decision at or after each wanted
+                // turn, labelled by the turn that was asked for.
+                while let Some(&t) = want_turns.first() {
+                    if s.turn < t {
+                        break;
+                    }
+                    by_turn.push((t, s));
+                    want_turns.remove(0);
+                }
+            }
+            for k in 0..n {
+                let a = la.select(k);
+                let slot = &mut by_kind[a.kind() as usize];
+                if slot.is_none() {
+                    *slot = Some((s, a));
+                }
+            }
+
+            let k = policies.choose(s.current, &s, &board, &la, n);
+            rules::apply(&mut s, &board, la.select(k));
+        }
+
+        Corpus {
+            board,
+            by_phase,
+            by_turn,
+            by_kind,
+        }
+    }
+
+    pub fn phase(&self, p: Phase) -> GameState {
+        self.by_phase[p.index()].unwrap_or_else(|| panic!("no sample for {p:?}"))
+    }
+
+    pub fn turn(&self, t: u16) -> GameState {
+        self.by_turn
+            .iter()
+            .find(|(x, _)| *x == t)
+            .map(|(_, s)| *s)
+            .unwrap_or_else(|| panic!("no sample for turn {t}"))
+    }
+
+    pub fn kind(&self, k: u8) -> Option<(GameState, Action)> {
+        self.by_kind[k as usize]
+    }
+
+    pub fn legal(&self, s: &GameState) -> LegalActions {
+        rules::generate(s)
+    }
+}

@@ -44,6 +44,22 @@ It earns its keep. The first full run of this assertion found the bank
 availability check sitting inside the maritime trade loop, costing 20 checks
 per decision where 5 would do.
 
+## Where it landed
+
+M0 through M2 are done. One core, Intel Xeon at 2.80 GHz:
+
+| | measured | gate | Catanatron |
+|---|---:|---:|---:|
+| `size_of::<GameState>()` | **304 B** | <= 320 B | 58 µs to copy |
+| random games/s | **8309** | >= 2000 | 26.2 |
+| decisions/s | **8.02 M** | — | — |
+| turns/game | 315.7 | — | ~334 |
+
+`turns/game` matching Catanatron's published figure for random agents is weak
+but real evidence that the rules agree; the differential replay at M3 is what
+will settle it. Full numbers and the profile breakdown are in
+[PERF.md](PERF.md).
+
 ## Design invariants
 
 These are load-bearing. Breaking one is a redesign, not a patch.
