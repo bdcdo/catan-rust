@@ -18,6 +18,22 @@ fn fresh() -> (Board, GameState) {
     (b, s)
 }
 
+/// A state where the turn owner has just thrown the dice on turn 8 — what
+/// [`rules::begin_seven`] is entitled to assume.
+///
+/// `fresh()` leaves the phase in setup with the dice unthrown, and a seven
+/// resolved from there is as unreachable as a `Phase::Discard` whose
+/// `discard_owed` was set by hand. Going through `begin_seven` is only honest if
+/// the state handed to it is reachable too.
+fn after_the_roll() -> (Board, GameState) {
+    let (b, mut s) = fresh();
+    s.turn = 8;
+    s.phase = Phase::Roll;
+    s.turn_flags = flags::ROLLED;
+    s.current = s.owner();
+    (b, s)
+}
+
 /// Put a settlement down the way `apply` would, so derived fields stay honest.
 fn settle(s: &mut GameState, board: &Board, p: usize, v: u8) {
     s.current = p as u8;
@@ -271,10 +287,18 @@ fn every_rate_the_player_holds_is_legal_at_once() {
 
 #[test]
 fn the_worse_rate_is_not_dominated() {
-    // The reason all rates are generated. Eight cards with a 2:1 wood port:
-    // trading at 2:1 leaves seven and a discard of three on the next seven;
-    // trading at 4:1 leaves five and no discard at all. The dominated-looking
-    // move is the one that survives the seven intact.
+    // The reason all rates are generated, and the whole of it: there has to be
+    // a position where the *worse* rate is the better play.
+    //
+    // A trade moves the hand by -(rate - 1), so the worse rate is the one that
+    // sheds more cards, and the hand limit is the only thing that ever rewards
+    // shedding. Nine cards with a 2:1 wood port is the smallest such position:
+    // trading at 2:1 leaves eight, which still owes four on the next seven;
+    // trading at 4:1 leaves six, which owes nothing.
+    //
+    // Nine and not eight. From eight, 2:1 leaves seven and 4:1 leaves five, and
+    // seven is at the limit rather than over it -- both branches survive, and
+    // the position proves nothing.
     let b = Board::standard();
     let idx = b.port_kind.iter().position(|&k| k == WOOD).unwrap();
     let v = PORT_INTERSECTIONS[idx].trailing_zeros() as u8;
@@ -285,19 +309,27 @@ fn the_worse_rate_is_not_dominated() {
     base.current = 0;
     base.turn = 8;
     base.turn_flags = flags::ROLLED;
-    deal(&mut base, 0, [8, 0, 0, 0, 0]);
+    deal(&mut base, 0, [9, 0, 0, 0, 0]);
 
+    // The best rate: the better exchange, and the one that pays a discard.
     let mut cheap = base;
     rules::apply(&mut cheap, &b, Action::trade(2, WOOD, ORE));
-    assert_eq!(cheap.players[0].hand_size(), 7);
+    assert_eq!(cheap.players[0].hand_size(), 8);
     assert!(
-        !rules::robber::owes_discard(&cheap, 0),
-        "seven is exactly at the limit"
+        rules::robber::owes_discard(&cheap, 0),
+        "eight is over the limit"
     );
+    rules::begin_seven(&mut cheap);
+    assert_eq!(cheap.discard_owed, 4, "and the debt is four cards");
 
+    // The worse rate: two cards worse on the exchange, and it walks away.
     let mut dear = base;
     rules::apply(&mut dear, &b, Action::trade(4, WOOD, ORE));
-    assert_eq!(dear.players[0].hand_size(), 5);
+    assert_eq!(dear.players[0].hand_size(), 6);
+    assert!(
+        !rules::robber::owes_discard(&dear, 0),
+        "six is under the limit, so the seven costs nothing"
+    );
 
     // Both are legal from the same position, and they are not the same action.
     let la = legal(&base);
@@ -372,9 +404,7 @@ fn g11_a_seven_with_no_large_hands_goes_straight_to_the_robber() {
 
 #[test]
 fn g4_discarding_cycles_through_every_over_full_hand() {
-    let (b, mut s) = fresh();
-    s.turn = 8;
-    s.current = 0;
+    let (b, mut s) = after_the_roll();
     deal(&mut s, 0, [9, 0, 0, 0, 0]);
     deal(&mut s, 2, [0, 0, 8, 0, 0]);
 
@@ -411,9 +441,7 @@ fn g4_discarding_cycles_through_every_over_full_hand() {
 fn a_discard_is_a_real_choice_when_more_than_one_resource_is_held() {
     // The whole point of the per-card model: the player picks, and the picks
     // are independent. Two seats, same hand, different cards given up.
-    let (b, mut s) = fresh();
-    s.turn = 8;
-    s.current = 0;
+    let (b, mut s) = after_the_roll();
     deal(&mut s, 0, [4, 4, 0, 0, 0]);
 
     rules::begin_seven(&mut s);
@@ -434,9 +462,7 @@ fn a_discard_is_a_real_choice_when_more_than_one_resource_is_held() {
 
 #[test]
 fn a_discard_offers_only_resources_actually_held() {
-    let (_b, mut s) = fresh();
-    s.turn = 8;
-    s.current = 0;
+    let (_b, mut s) = after_the_roll();
     deal(&mut s, 0, [8, 0, 0, 0, 2]);
 
     rules::begin_seven(&mut s);
@@ -459,9 +485,7 @@ fn g27_a_hand_of_fifteen_discards_seven_once_and_is_not_asked_again() {
     // eight, legitimately still over the limit. Asking again — which is what a
     // scan anchored on the turn owner does — would take four more and leave
     // four, giving up eleven of fifteen.
-    let (b, mut s) = fresh();
-    s.turn = 8;
-    s.current = 0;
+    let (b, mut s) = after_the_roll();
     deal(&mut s, 0, [3, 3, 3, 3, 3]);
     deal(&mut s, 2, [0, 0, 9, 0, 0]);
 

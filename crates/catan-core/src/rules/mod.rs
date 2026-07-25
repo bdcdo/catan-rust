@@ -112,9 +112,20 @@ fn generate_inner(s: &GameState) -> LegalActions {
             // Which cards go is the player's choice, one card per action, so
             // every resource still in hand is legal. The hand is its own cost
             // gate; there is nothing else to ask.
-            for r in 0..N_RESOURCES {
-                if me.hand[r] != 0 {
-                    la.flags |= 1 << (flag::DISCARD_RESOURCE + r as u32);
+            //
+            // The debt gate is not redundant with the phase. `apply` decrements
+            // `discard_owed` and only leaves the phase at zero, so the two agree
+            // on every reachable state -- but `begin_seven` is public precisely
+            // so replay can build `Phase::Discard` from outside, and a state that
+            // arrives here with a debt of zero would otherwise be handed a legal
+            // discard and wrap the counter to 255 in release. Generating nothing
+            // instead turns that into `sim`'s "no legal action" assertion, which
+            // names the problem.
+            if s.discard_owed > 0 {
+                for r in 0..N_RESOURCES {
+                    if me.hand[r] != 0 {
+                        la.flags |= 1 << (flag::DISCARD_RESOURCE + r as u32);
+                    }
                 }
             }
         }
@@ -212,10 +223,12 @@ fn dev_card_flags(s: &GameState) -> u32 {
 
 /// Maritime trades, at **every** rate the player holds and can pay.
 ///
-/// Not only the best rate. Trading 4 wood for a brick while holding a 3:1 port
-/// looks dominated and is not: it sheds one more card, which can take a hand
-/// from eight to seven and skip a discard on the next seven. Emitting only the
-/// best rate left that move out of the legal set.
+/// Not only the best rate. Trading 4 wood for a brick while holding a 2:1 wood
+/// port looks dominated and is not: a trade moves the hand by `-(rate - 1)`, so
+/// the worse rate sheds more, and the hand limit is what pays for shedding. From
+/// nine cards the 2:1 leaves eight and owes four on the next seven; the 4:1
+/// leaves six and owes nothing. Emitting only the best rate left that move out
+/// of the legal set — `golden_positions::the_worse_rate_is_not_dominated`.
 #[inline]
 fn maritime_trades(s: &GameState, me: &crate::state::PlayerState) -> u128 {
     // Cost gate first, like every other category: find what the player could
@@ -595,7 +608,23 @@ fn play_knight(s: &mut GameState, p: usize) {
 /// phase without it is a state the engine cannot reach. The replay harness at M3
 /// needs the same entry point, since it injects Catanatron's dice rather than
 /// rolling its own.
+///
+/// Being that entry point means stating what it is entitled to assume, or the
+/// unreachable state just moves: the dice are thrown, the turn is past setup, and
+/// control is with the turn owner. A seven opened out of `SetupSettlement` with
+/// `turn_flags` at zero is exactly as unreachable as a `Phase::Discard` whose
+/// `discard_owed` was written by hand.
 pub fn begin_seven(s: &mut GameState) {
+    debug_assert!(
+        s.turn_flags & flags::ROLLED != 0,
+        "the seven opens after the dice, not before"
+    );
+    debug_assert!(s.turn >= SETUP_TURNS, "no seven during setup");
+    debug_assert_eq!(
+        s.current,
+        s.owner(),
+        "the seven opens on the turn owner, before control passes to a discarder"
+    );
     match robber::next_discarder(s) {
         Some(q) => {
             s.phase = Phase::Discard;

@@ -176,10 +176,21 @@ before comparing, or compare only at the end of the discard phase.
 **Verdict: emit all rates. Implemented.**
 
 Emitting only the best rate looked like dropping a dominated move. It is not
-dominated. Trading 4 wood for a brick while holding a 3:1 port sheds one more
-card, which can take a hand from eight to seven and skip a discard entirely on
-the next seven. `golden_positions::the_worse_rate_is_not_dominated` is that
-position.
+dominated, and the reason is mechanical: a trade moves the hand by
+`-(rate - 1)`, so the **worse** rate is the one that sheds more cards, and the
+hand limit is the only thing in the game that pays for shedding.
+
+The smallest position where it decides something is nine cards with a 2:1 wood
+port. Trading at 2:1 leaves eight, which is over the limit and owes four on the
+next seven; trading at 4:1 leaves six, which owes nothing. Two cards worse on the
+exchange, one whole discard better on the seven.
+`golden_positions::the_worse_rate_is_not_dominated` is that position.
+
+Nine and not eight: from eight, the 2:1 leaves seven and the 4:1 leaves five, and
+seven is *at* the limit rather than over it (`owes_discard` is `> HAND_LIMIT`), so
+both branches survive and the position proves nothing. The same shape with a
+generic port needs ten: 3:1 leaves eight and owes four, 4:1 leaves seven and owes
+nothing.
 
 Note also that the rates a player holds are **not an interval**: a 2:1 wood port
 with no generic port allows 2 and 4 and not 3.
@@ -265,6 +276,32 @@ built:
 
 None of that touches `LegalActions` or `GameState`. It is a property of how the
 search walks the engine, which is where it belongs.
+
+**What item 5 costs item 9, and it is not free.** The three bullets above all
+concern positions that are forced or that regroup into a single edge. A per-card
+discard is neither. It is one ply per card under this convention, and it
+branches: 2.7% of discard positions are forced, so the other 97.3% fan out over
+up to five resources. A hand of fifteen therefore spends **seven branching
+plies** resolving one seven — and by the measurements in
+[PERF.md](../PERF.md#where-the-positions-are-now) discard is now 19.1% of all
+decisions, second only to `Main`.
+
+The consequence is concrete: a depth-2 alpha-beta that enters a discard sees
+nothing but discards. The search never reaches the play the seven was about.
+
+This is not a parity problem — Catanatron's `DISCARD_RESOURCE` is one action per
+card too, so both searches drown in the same place, and #9's identity check is
+unaffected. It is a *strength* problem, and it lands on #7 and #8 rather than
+here. Two ways out, neither costing anything in the engine:
+
+- treat a whole discard as one search edge, choosing the cards with a heuristic
+  inside the edge (which is `choose_discard` again, but living in the search where
+  a policy belongs rather than in `apply` where it does not);
+- or charge the discard one ply for the whole debt rather than one per card,
+  accepting that the depth accounting is then approximate for exactly this phase.
+
+Either way it must be a decision taken deliberately at #7, not discovered when a
+depth-2 search plays badly.
 
 ---
 

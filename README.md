@@ -39,7 +39,7 @@ prior Rust port we measured: it performed 362 legality checks to produce 4.3
 legal actions, an 84x waste, because it generated everything and filtered.
 
 A **check** is one evaluation of an instrumented predicate helper
-(`can_afford`, `is_free_vertex`, `has_dev`, `trade_rate`, ...), each of which
+(`can_afford`, `is_free_vertex`, `has_dev`, `trade_rates`, ...), each of which
 calls `counters::bump(1)`. Without that definition the metric is unfalsifiable.
 
 The bound, asserted inside `generate()` in every debug build:

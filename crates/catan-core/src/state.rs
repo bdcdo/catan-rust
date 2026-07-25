@@ -216,9 +216,12 @@ impl PlayerState {
     ///
     /// The best rate is not the only legal one — see [`trade_rates`]. This is
     /// kept for evaluation and reporting, not for generation.
+    ///
+    /// **Not instrumented**, unlike [`trade_rates`]. A check is a predicate
+    /// `generate` evaluates, and this one is no longer on that path; counting it
+    /// would put checks in the ratio that no generated position paid for.
     #[inline]
     pub fn trade_rate(&self, r: u8) -> u8 {
-        crate::counters::bump(1);
         if self.ports & (1 << r) != 0 {
             2
         } else if self.ports & crate::board::PORT_BIT_GENERIC != 0 {

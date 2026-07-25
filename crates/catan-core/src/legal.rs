@@ -103,9 +103,9 @@ pub struct LegalActions {
     /// Bit `rate_index(rate) * 25 + give * 5 + get`; 75 bits.
     ///
     /// Every rate the player holds, not only the best one. Trading 4 wood for a
-    /// brick while holding a 3:1 port looks dominated and is not: it sheds one
-    /// more card, which can take a hand from eight to seven and skip a discard
-    /// on the next seven.
+    /// brick while holding a 2:1 wood port looks dominated and is not: it sheds
+    /// two more cards, and from a hand of nine that is the difference between
+    /// six and eight — eight still owes four on the next seven.
     pub bank_trades: u128,
     /// See [`flag`].
     pub flags: u32,
@@ -220,7 +220,18 @@ impl LegalActions {
 
     /// Whether `a` is in this set. Used by the reference cross-check and by
     /// replay; not on the hot path.
+    ///
+    /// Total over every `Action`, including ones the engine never builds. The
+    /// arity gate is the same argument as the range guards in [`flag_of`], and it
+    /// has to be here too: `arg()` is a `u8` and the masks are 19 to 75 bits
+    /// wide, so `1 << a.arg()` on a hand-built action is a shift overflow —
+    /// which panics in debug and, worse, silently wraps in release, answering
+    /// `true` for `K_MARITIME_TRADE(200)` whenever bit 72 happens to be set.
     pub fn contains(&self, a: Action) -> bool {
+        let k = a.kind() as usize;
+        if (a.arg() as usize) >= KIND_ARITY.get(k).copied().unwrap_or(0) {
+            return false;
+        }
         match a.kind() {
             K_BUILD_SETTLEMENT => self.settlements & (1u64 << a.arg()) != 0,
             K_BUILD_CITY => self.cities & (1u64 << a.arg()) != 0,
@@ -371,6 +382,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn contains_is_total_over_out_of_range_args() {
+        // `contains` is public and replay feeds it hand-built actions, so it has
+        // to answer rather than wrap. Every mask here is full, so a `true` can
+        // only come from an argument that aliased onto a real bit: 200 & 127 is
+        // 72, a legal trade bit, and 200 & 63 is 8, a legal settlement.
+        let full = LegalActions {
+            settlements: !0,
+            cities: !0,
+            roads: !0,
+            robber_hex: !0,
+            bank_trades: !0,
+            flags: !0,
+        };
+        for kind in 0..N_KINDS as u8 {
+            let arity = KIND_ARITY[kind as usize];
+            for arg in arity..=255 {
+                let a = Action::new(kind, arg as u8);
+                assert!(
+                    !full.contains(a),
+                    "kind {kind} arg {arg} is outside the arity of {arity} and \
+                     must not be contained"
+                );
+            }
+        }
+        // An unknown kind is not a panic either.
+        assert!(!full.contains(Action::new(N_KINDS as u8, 0)));
+        assert!(!full.contains(Action::new(255, 255)));
     }
 
     #[test]

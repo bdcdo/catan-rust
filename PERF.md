@@ -10,15 +10,18 @@ cargo bench -p catan-core
 ```
 
 Benchmark numbers are only comparable within a single runner class, and this
-file holds **three separate measurement sessions on two different machines**.
+file holds **three separate measurement sessions on three different machines**.
 Their absolute numbers must not be compared across the divide. Each session is
 internally interleaved, so the before/after *within* a section is real.
 
+The machines are named rather than described, because two of the three are Xeons
+at the same 2.80 GHz and are not the same box. A clock speed is not an identifier.
+
 | section | machine | what it is |
 |---|---|---|
-| [where it stands today](#where-it-stands-today) and [the M3 decision model](#the-m3-decision-model-changed-the-denominators) | Xeon 2.80 GHz, 4 cores | this commit, against its parent |
-| [M2 gate](#m2-gate) through [`pdep`](#pdep-and-why-target-cpunative-is-banned) | Xeon 2.80 GHz (avx2 + bmi2) | **M2**, the state at the gate, against **after review**, the pass that gated the victory-point refresh and narrowed the production payout |
-| [after the review pass](#after-the-review-pass) onward | Xeon 2.10 GHz | the end-of-turn refresh, and everything up to the M3 model |
+| [where it stands today](#where-it-stands-today) and [the M3 decision model](#the-m3-decision-model-changed-the-denominators) | **box C** — Xeon 2.80 GHz, 4 cores | this commit, against its parent |
+| [M2 gate](#m2-gate) through [`pdep`](#pdep-and-why-target-cpunative-is-banned) | **box B** — Xeon 2.80 GHz, avx2 + bmi2 | **M2**, the state at the gate, against **after review**, the pass that gated the victory-point refresh and narrowed the production payout |
+| [after the review pass](#after-the-review-pass) onward | **box A** — Xeon 2.10 GHz | the end-of-turn refresh, and everything up to the M3 model |
 
 The two historical sessions predate the split of `decisions` into `actions`
 (every applied action, the engine-work denominator) and `decisions` (positions a
@@ -40,9 +43,9 @@ has moved a rule and is a bug.
 
 ## Where it stands today
 
-Measured at this commit, on one core of an Intel Xeon at 2.80 GHz — a third
-machine, not either of the two below. Reproduce with `catan-cli playout --games
-20000 --seed 1`.
+Measured at this commit, on one core of **box C** — a third machine, not either
+of the two below, and in particular not box B despite sharing its clock.
+Reproduce with `catan-cli playout --games 20000 --seed 1`.
 
 | | measured | target | Catanatron (Python) |
 |---|---:|---:|---:|
@@ -108,10 +111,20 @@ rate masks in `Phase::Main` where it composed one, and `LegalActions` went from
 48 to 64 bytes, which every action now zeroes and copies. Neither is worth
 chasing — this is the cost of two categories getting bigger, not of a slow path.
 
-Note what *cannot* be read off this: `games/s` fell 10 600 → 8268, which is 22%,
-and almost all of it is the 23% more actions each game now takes. That is the
-exact confusion `actions/game` exists to prevent, on the one commit where the
-denominator legitimately moved.
+This commit's `actions/s` reads 9.90 M here and 9.76 M in [where it stands
+today](#where-it-stands-today), a 1.4% spread between a 50 000-game run and a
+20 000-game one on the same box. Neither is wrong; run length is simply part of
+the configuration. **Take the A/B numbers from this table and the standing
+numbers from that one, and never mix a figure from one with a figure from the
+other** — the derivation below is the one place they are mixed, and it is why the
+percentages there are approximate.
+
+Note what *cannot* be read off this: `games/s` fell roughly 10 600 → 8268, or 22%,
+and almost all of it is the 23% more actions each game now takes. (The 10 600 is
+derived, not measured: 10.16 M / 960.7 from the parent column above. Doing it
+consistently inside the A/B — 9.90 M / 1180.5 = 8386 against 10 576 — gives −21%,
+the same story to within a point.) That is the exact confusion `actions/game`
+exists to prevent, on the one commit where the denominator legitimately moved.
 
 ### Where the positions are now
 
