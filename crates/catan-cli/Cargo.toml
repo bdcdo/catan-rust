@@ -1,0 +1,10 @@
+[package]
+name = "catan-cli"
+description = "Driver binary for catan-core: playouts, table dumps, layout inspection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+catan-core.workspace = true

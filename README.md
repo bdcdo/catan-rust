@@ -1,0 +1,111 @@
+# catan-rust
+
+An allocation-free Settlers of Catan rules engine in Rust, built so that CMA-ES
+parameter tuning and statistically honest A/B testing between strong bots are
+actually affordable.
+
+Reference point: [Catanatron](https://github.com/bcollazo/catanatron) (Python)
+does 26.2 random games/s and 0.0486 AlphaBeta-depth-2 games/s per core. That
+makes any serious experiment impractical.
+
+## The metric
+
+**Measure decisions/s, never games/s.**
+
+Games/s conflates engine speed with policy strength: strong bots finish in ~86
+turns, random bots in ~334. Swapping the agent changes games/s without changing
+a single line of the engine. `decisions/game` is the hidden variable — a rules
+bug that lengthens games looks exactly like a performance regression, and the
+two get diagnosed very differently. Every playout reports both.
+
+### Legality checks per decision
+
+The second metric, and the one that catches the failure mode that sank the one
+prior Rust port we measured: it performed 362 legality checks to produce 4.3
+legal actions, an 84x waste, because it generated everything and filtered.
+
+A **check** is one evaluation of an instrumented predicate helper
+(`can_afford`, `is_free_vertex`, `has_dev`, `trade_rate`, ...), each of which
+calls `counters::bump(1)`. Without that definition the metric is unfalsifiable.
+
+The bound, asserted inside `generate()` in every debug build:
+
+```
+checks <= 2 * n_legal_actions + 16
+```
+
+The additive constant is not slack for sloppiness — it is the fixed per-call
+overhead that no amount of care removes. In `Phase::Roll` there is exactly one
+legal action but there is still a phase dispatch and a knight gate, so a pure
+`2n` bound is unsatisfiable.
+
+## Design invariants
+
+These are load-bearing. Breaking one is a redesign, not a patch.
+
+- **`GameState: Copy`, and `size_of::<GameState>() <= 320`.** No `Vec`, no
+  `Box`, no heap anywhere in the state. This is what makes copying trivial and
+  makes the entire undo machinery unnecessary.
+- **Generate, never filter.** Legal action generation returns a fixed
+  no-allocation struct of bitmasks. Cost gates run *first*: if a road is
+  unaffordable, the road category is never generated at all.
+- **No undo.** States are 304 bytes; copying beats unwinding and is vastly less
+  bug-prone.
+- **No `Box<dyn Player>` on the hot path.** Policies dispatch statically through
+  generics.
+- **Explicit seeded PRNG inside the state.** Never a thread RNG. Any game is
+  replayable from its seed, which is a prerequisite for differential testing.
+- **The development deck is stored as counts, not a shuffled `Vec`.** Drawing
+  type `i` with probability `count[i]/total` is distributionally identical to
+  taking the top card off a uniformly shuffled deck, and avoids the heap.
+
+## Non-goals
+
+Recorded here so nobody adds them later without redesigning `LegalActions`:
+
+- **Player-to-player trading.** The offer space is enormous and cannot be
+  expressed in a fixed-width `LegalActions`. Catanatron's default game is
+  maritime-only too.
+- **Undo / unmake-move.**
+- **A scalar `step()` across the PyO3 boundary.** A Python↔Rust traversal costs
+  hundreds of ns; at ~0.2 µs per decision that destroys the entire gain. The
+  boundary is thick or it is pointless.
+- **AlphaZero / neural networks.**
+
+## Milestones
+
+| # | Deliverable | Gate |
+|---|---|---|
+| M0 | Static tables + state struct | `size_of::<GameState>() <= 320`, `GameState: Copy` |
+| M1 | Transition + legal action generation | property tests pass; `checks <= 2n + 16` |
+| M2 | Random playout loop | **>= 2000 games/s on one core** |
+| M3 | Differential replay vs Catanatron + KS | 100k games replayed, zero divergence |
+| M4 | Value function + alpha-beta | move choice identical to Catanatron on 10k positions |
+| M5 | PyO3 + rayon | 10k-game A/B in under 2 min on 8 cores |
+| M6 | CMA-ES over the weights | first statistically significant improvement |
+
+**M2 is the gate that matters.** If a simple playout does not reach 2000
+games/s, the representation is wrong and no additional feature fixes it.
+
+## Layout
+
+```
+crates/catan-core   the engine: tables, state, rules, generation, playout
+crates/catan-cli    driver binary: playout, dump, size  (perf and flamegraph need a real binary)
+```
+
+## Running
+
+```sh
+cargo test --workspace              # debug-assertions on: check-ratio and generate==filter active
+cargo test --workspace --release    # catches bugs that only exist without assertions
+cargo run -p catan-cli --release -- size
+cargo run -p catan-cli --release -- playout --games 10000 --seed 42
+cargo bench -p catan-core
+cargo test --profile bench -- --ignored --nocapture   # the M2 throughput gate
+```
+
+Benchmark numbers are only comparable within a single runner class. Do not set
+`target-cpu=native` in `.cargo/config.toml`: it silently invalidates every
+baseline comparison, and on Zen 1/2 it selects a `pdep` path that is microcoded
+and 6-100x slower than the portable fallback.

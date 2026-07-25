@@ -1,0 +1,53 @@
+[workspace]
+resolver = "3"
+members = ["crates/catan-core", "crates/catan-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+catan-core = { path = "crates/catan-core" }
+
+# ---------------------------------------------------------------------------
+# Profiles live at the workspace root so every member shares them.
+# ---------------------------------------------------------------------------
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+# NOT "abort": pyo3 (M5) requires unwind, and criterion / #[should_panic] need
+# it too. Aborting buys essentially nothing for this workload.
+panic = "unwind"
+# Line tables only, so `perf` and flamegraph produce readable output.
+debug = 1
+debug-assertions = false
+overflow-checks = false
+incremental = false
+strip = "none"
+
+[profile.bench]
+inherits = "release"
+
+# Tests keep debug-assertions ON: the check-ratio assertion and the
+# generate-called-once assertion live behind cfg(debug_assertions).
+# overflow-checks catches u8 underflow in hands and bank, which is one of the
+# likeliest bug sources in this engine.
+[profile.test]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.dev]
+opt-level = 1 # proptest at opt-level 0 is roughly 30x slower
+debug-assertions = true
+overflow-checks = true
+
+# `cargo build --profile profiling` for perf record with full debug info.
+[profile.profiling]
+inherits = "release"
+debug = 2
+strip = "none"

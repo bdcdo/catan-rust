@@ -1,0 +1,8 @@
+/target
+**/*.rs.bk
+*.pdb
+perf.data*
+flamegraph.svg
+__pycache__/
+*.py[cod]
+.venv/

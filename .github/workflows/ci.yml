@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins the version; this action honours it.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      # The registry is cold on a fresh runner, and catan-core's dev-deps
+      # (proptest, criterion) are the bulk of the build.
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # Debug assertions ON: this is where the check-ratio bound and the
+      # generate-equals-filter property actually run.
+      - run: cargo test --workspace
+
+      # And again without them, because a bug that only exists when assertions
+      # are compiled out is exactly the kind this engine can hide.
+      - run: cargo test --workspace --release
+
+      - run: cargo build --workspace --release
