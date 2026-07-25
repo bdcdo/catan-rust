@@ -142,10 +142,19 @@ fn reference_legal_actions(s: &GameState, board: &Board) -> BTreeSet<Action> {
 
         Phase::Roll => {
             add(K_ROLL, 0);
-            if s.turn_flags & flags::DEV_PLAYED == 0
-                && me.devs[KNIGHT as usize] > s.bought_this_turn[KNIGHT as usize]
-            {
-                add(K_PLAY_KNIGHT, 0);
+            // Derived here the long way round rather than by calling the same
+            // helper the engine uses — that is the whole point of this filter.
+            if s.turn_flags & flags::DEV_PLAYED == 0 {
+                for (kind, action) in [
+                    (KNIGHT, K_PLAY_KNIGHT),
+                    (ROAD_BUILDING, K_PLAY_ROAD_BUILDING),
+                    (YEAR_OF_PLENTY, K_PLAY_YEAR_OF_PLENTY),
+                    (MONOPOLY, K_PLAY_MONOPOLY),
+                ] {
+                    if me.devs[kind as usize] > s.bought_this_turn[kind as usize] {
+                        add(action, 0);
+                    }
+                }
             }
         }
 

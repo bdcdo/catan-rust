@@ -388,6 +388,8 @@ fn g9_road_building_offers_skip_when_nothing_can_be_placed() {
     s.turn = 8;
     s.current = 0;
     s.phase = Phase::RoadBuilding1;
+    // Played after the roll, which is what sends the card back to `Main`.
+    s.turn_flags = flags::ROLLED;
     // No roads, no buildings: nowhere to build.
     let la = legal(&s);
     assert_eq!(la.roads, 0);
@@ -406,6 +408,7 @@ fn road_building_places_two_free_roads() {
     settle(&mut s, &b, 0, 20);
     s.current = 0;
     s.phase = Phase::RoadBuilding1;
+    s.turn_flags = flags::ROLLED;
     s.players[0].hand = [0; N_RESOURCES];
 
     let la = legal(&s);
@@ -467,6 +470,7 @@ fn g10_year_of_plenty_respects_an_empty_bank() {
     s.turn = 8;
     s.current = 0;
     s.phase = Phase::YearOfPlenty1;
+    s.turn_flags = flags::ROLLED;
     s.bank = [0, 0, 0, 0, 1];
 
     let la = legal(&s);
@@ -491,6 +495,7 @@ fn g10_monopoly_is_legal_even_when_it_steals_nothing() {
     s.turn = 8;
     s.current = 0;
     s.phase = Phase::Monopoly;
+    s.turn_flags = flags::ROLLED;
 
     let la = legal(&s);
     assert_eq!(la.count(), N_RESOURCES as u32, "all five picks, always");
@@ -763,4 +768,108 @@ fn a_road_may_not_be_built_through_an_enemy_settlement() {
     // Our own side of the block is still open.
     assert!(la.roads.count_ones() > 0);
     assert_eq!(la.roads & s.all_roads(), 0, "never on an existing road");
+}
+
+// ---------------------------------------------------------------------------
+// G26: development cards before the dice
+// ---------------------------------------------------------------------------
+
+/// A player holding one playable card of `kind`, on their own turn, yet to roll.
+fn about_to_roll_holding(kind: u8) -> (Board, GameState) {
+    let (b, mut s) = fresh();
+    s.turn = 8; // seat 0, first real turn
+    s.current = 0;
+    s.phase = Phase::Roll;
+    s.players[0].devs[kind as usize] = 1;
+    // Bought on an earlier turn, so it is playable now.
+    s.bought_this_turn = [0; N_DEV_KINDS];
+    (b, s)
+}
+
+#[test]
+fn g26_every_development_card_can_be_played_before_the_dice() {
+    // The rules let you play a card at any point in your own turn. Only the
+    // knight used to be generated here, so the other three were unreachable
+    // before the roll.
+    for (kind, action) in [
+        (KNIGHT, flag::PLAY_KNIGHT),
+        (ROAD_BUILDING, flag::PLAY_ROAD_BUILDING),
+        (YEAR_OF_PLENTY, flag::PLAY_YEAR_OF_PLENTY),
+        (MONOPOLY, flag::PLAY_MONOPOLY),
+    ] {
+        let (_b, s) = about_to_roll_holding(kind);
+        let la = legal(&s);
+        assert_eq!(la.count(), 2, "roll plus the card, for kind {kind}");
+        assert!(
+            la.flags & (1 << action) != 0,
+            "dev kind {kind} is not offered before the roll"
+        );
+    }
+}
+
+#[test]
+fn g26_a_card_played_before_the_dice_returns_to_roll_not_main() {
+    // The trap: Road Building, Year of Plenty and Monopoly all used to end with
+    // `Phase::Main` hardcoded. Played before the dice that would skip the roll
+    // outright and cost the owner a whole turn of production.
+
+    // Road Building: two free roads, then back to Roll.
+    let (b, mut s) = about_to_roll_holding(ROAD_BUILDING);
+    settle(&mut s, &b, 0, 20);
+    s.current = 0;
+    s.phase = Phase::Roll;
+    rules::apply(&mut s, &b, Action::new(K_PLAY_ROAD_BUILDING, 0));
+    assert_eq!(s.phase, Phase::RoadBuilding1);
+    let e1 = legal(&s).select(0).arg();
+    rules::apply(&mut s, &b, Action::new(K_BUILD_ROAD, e1));
+    assert_eq!(s.phase, Phase::RoadBuilding2);
+    let e2 = legal(&s).select(0).arg();
+    rules::apply(&mut s, &b, Action::new(K_BUILD_ROAD, e2));
+    assert_eq!(s.phase, Phase::Roll, "the owner still has a roll coming");
+    assert!(legal(&s).flags & (1 << flag::ROLL) != 0);
+
+    // Year of Plenty: two picks, then back to Roll.
+    let (b, mut s) = about_to_roll_holding(YEAR_OF_PLENTY);
+    rules::apply(&mut s, &b, Action::new(K_PLAY_YEAR_OF_PLENTY, 0));
+    assert_eq!(s.phase, Phase::YearOfPlenty1);
+    rules::apply(&mut s, &b, Action::new(K_CHOOSE_RESOURCE, ORE));
+    assert_eq!(s.phase, Phase::YearOfPlenty2);
+    rules::apply(&mut s, &b, Action::new(K_CHOOSE_RESOURCE, WHEAT));
+    assert_eq!(s.phase, Phase::Roll);
+
+    // Monopoly: one pick, then back to Roll.
+    let (b, mut s) = about_to_roll_holding(MONOPOLY);
+    rules::apply(&mut s, &b, Action::new(K_PLAY_MONOPOLY, 0));
+    assert_eq!(s.phase, Phase::Monopoly);
+    rules::apply(&mut s, &b, Action::new(K_CHOOSE_RESOURCE, SHEEP));
+    assert_eq!(s.phase, Phase::Roll);
+
+    // And a knight, which already worked, through the robber phases.
+    let (b, mut s) = about_to_roll_holding(KNIGHT);
+    rules::apply(&mut s, &b, Action::new(K_PLAY_KNIGHT, 0));
+    assert_eq!(s.phase, Phase::MoveRobber);
+    let elsewhere = (s.robber + 1) % 19;
+    rules::apply(&mut s, &b, Action::new(K_MOVE_ROBBER, elsewhere));
+    assert_eq!(s.phase, Phase::Roll);
+}
+
+#[test]
+fn g26_only_one_card_per_turn_still_holds_across_the_roll() {
+    // Playing before the dice must still consume the one-card-per-turn budget,
+    // or the pre-roll window would double it.
+    let (b, mut s) = about_to_roll_holding(MONOPOLY);
+    s.players[0].devs[KNIGHT as usize] = 1;
+    rules::apply(&mut s, &b, Action::new(K_PLAY_MONOPOLY, 0));
+    rules::apply(&mut s, &b, Action::new(K_CHOOSE_RESOURCE, SHEEP));
+    assert_eq!(s.phase, Phase::Roll);
+
+    let la = legal(&s);
+    assert_eq!(la.count(), 1, "the knight must not be playable as well");
+    assert_eq!(la.select(0), Action::new(K_ROLL, 0));
+
+    // And still not after the roll, once the dice have been thrown.
+    rules::apply(&mut s, &b, Action::new(K_ROLL, 0));
+    if s.phase == Phase::Main {
+        assert!(legal(&s).flags & (1 << flag::PLAY_KNIGHT) == 0);
+    }
 }

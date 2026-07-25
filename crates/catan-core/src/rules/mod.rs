@@ -99,9 +99,11 @@ fn generate_inner(s: &GameState) -> LegalActions {
 
         Phase::Roll => {
             la.flags |= 1 << flag::ROLL;
-            if s.turn_flags & flags::DEV_PLAYED == 0 && playable_dev(s, KNIGHT) {
-                la.flags |= 1 << flag::PLAY_KNIGHT;
-            }
+            // A development card may be played at any point in your own turn,
+            // including before the dice. The knight is the one that matters
+            // tactically — moving the robber before production — but the rules
+            // do not single it out, so neither does this.
+            la.flags |= dev_card_flags(s);
         }
 
         Phase::Discard => {
@@ -137,20 +139,7 @@ fn generate_inner(s: &GameState) -> LegalActions {
 
             la.bank_trades = maritime_trades(s, me);
 
-            if s.turn_flags & flags::DEV_PLAYED == 0 {
-                if playable_dev(s, KNIGHT) {
-                    la.flags |= 1 << flag::PLAY_KNIGHT;
-                }
-                if playable_dev(s, ROAD_BUILDING) {
-                    la.flags |= 1 << flag::PLAY_ROAD_BUILDING;
-                }
-                if playable_dev(s, YEAR_OF_PLENTY) {
-                    la.flags |= 1 << flag::PLAY_YEAR_OF_PLENTY;
-                }
-                if playable_dev(s, MONOPOLY) {
-                    la.flags |= 1 << flag::PLAY_MONOPOLY;
-                }
-            }
+            la.flags |= dev_card_flags(s);
         }
 
         Phase::RoadBuilding1 | Phase::RoadBuilding2 => {
@@ -184,6 +173,32 @@ fn generate_inner(s: &GameState) -> LegalActions {
     }
 
     la
+}
+
+/// The playable development cards, as [`LegalActions::flags`] bits.
+///
+/// Shared by `Roll` and `Main` because the rule is one rule: one card per turn,
+/// not bought this turn, playable at any point in your own turn. Writing it
+/// twice is how the two phases drift apart.
+#[inline]
+fn dev_card_flags(s: &GameState) -> u32 {
+    if s.turn_flags & flags::DEV_PLAYED != 0 {
+        return 0;
+    }
+    let mut f = 0;
+    if playable_dev(s, KNIGHT) {
+        f |= 1 << flag::PLAY_KNIGHT;
+    }
+    if playable_dev(s, ROAD_BUILDING) {
+        f |= 1 << flag::PLAY_ROAD_BUILDING;
+    }
+    if playable_dev(s, YEAR_OF_PLENTY) {
+        f |= 1 << flag::PLAY_YEAR_OF_PLENTY;
+    }
+    if playable_dev(s, MONOPOLY) {
+        f |= 1 << flag::PLAY_MONOPOLY;
+    }
+    f
 }
 
 /// Maritime trades, always at the best rate the player's ports allow.
@@ -315,7 +330,7 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
                     s.phase = Phase::Main;
                 }
             }
-            K_PLAY_KNIGHT => play_knight(s, p),
+            k if play_dev_card(s, p, k) => {}
             k => debug_assert!(false, "kind {k} illegal in Roll"),
         },
 
@@ -390,19 +405,7 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
                     None => debug_assert!(false, "bought from an empty deck"),
                 }
             }
-            K_PLAY_KNIGHT => play_knight(s, p),
-            K_PLAY_ROAD_BUILDING => {
-                consume_dev(s, p, ROAD_BUILDING);
-                s.phase = Phase::RoadBuilding1;
-            }
-            K_PLAY_YEAR_OF_PLENTY => {
-                consume_dev(s, p, YEAR_OF_PLENTY);
-                s.phase = Phase::YearOfPlenty1;
-            }
-            K_PLAY_MONOPOLY => {
-                consume_dev(s, p, MONOPOLY);
-                s.phase = Phase::Monopoly;
-            }
+            k if play_dev_card(s, p, k) => {}
             K_END_TURN => end_turn(s),
             k => debug_assert!(false, "kind {k} illegal in Main"),
         },
@@ -413,13 +416,13 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
                 K_BUILD_ROAD => {
                     place_road(s, p, a.arg());
                     s.phase = if second {
-                        Phase::Main
+                        after_dev_card(s)
                     } else {
                         Phase::RoadBuilding2
                     };
                 }
                 // Nothing legal to place: the rest of the card is forfeited.
-                K_SKIP => s.phase = Phase::Main,
+                K_SKIP => s.phase = after_dev_card(s),
                 k => debug_assert!(false, "kind {k} illegal in RoadBuilding"),
             }
         }
@@ -432,12 +435,12 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
                     s.bank[r] -= 1;
                     s.players[p].hand[r] += 1;
                     s.phase = if second {
-                        Phase::Main
+                        after_dev_card(s)
                     } else {
                         Phase::YearOfPlenty2
                     };
                 }
-                K_SKIP => s.phase = Phase::Main,
+                K_SKIP => s.phase = after_dev_card(s),
                 k => debug_assert!(false, "kind {k} illegal in YearOfPlenty"),
             }
         }
@@ -453,7 +456,7 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
                 }
             }
             s.players[p].hand[r] += taken;
-            s.phase = Phase::Main;
+            s.phase = after_dev_card(s);
         }
 
         Phase::GameOver => debug_assert!(false, "an action was applied after the game ended"),
@@ -514,6 +517,34 @@ fn consume_dev(s: &mut GameState, p: usize, k: u8) {
     s.turn_flags |= flags::DEV_PLAYED;
 }
 
+/// Play development card `kind`, if that is what `kind` is. Returns whether it
+/// was handled.
+///
+/// Shared by `Roll` and `Main` for the same reason [`dev_card_flags`] is: one
+/// rule, one place. Every card here lands in a phase of its own, and those
+/// phases return through [`after_dev_card`], so the same code is correct on
+/// either side of the dice.
+#[inline]
+fn play_dev_card(s: &mut GameState, p: usize, kind: u8) -> bool {
+    match kind {
+        K_PLAY_KNIGHT => play_knight(s, p),
+        K_PLAY_ROAD_BUILDING => {
+            consume_dev(s, p, ROAD_BUILDING);
+            s.phase = Phase::RoadBuilding1;
+        }
+        K_PLAY_YEAR_OF_PLENTY => {
+            consume_dev(s, p, YEAR_OF_PLENTY);
+            s.phase = Phase::YearOfPlenty1;
+        }
+        K_PLAY_MONOPOLY => {
+            consume_dev(s, p, MONOPOLY);
+            s.phase = Phase::Monopoly;
+        }
+        _ => return false,
+    }
+    true
+}
+
 fn play_knight(s: &mut GameState, p: usize) {
     consume_dev(s, p, KNIGHT);
     s.players[p].knights += 1;
@@ -541,11 +572,23 @@ fn begin_seven(s: &mut GameState) {
 #[inline]
 fn after_robber(s: &mut GameState) {
     s.current = s.owner();
-    s.phase = if s.turn_flags & flags::ROLLED != 0 {
+    s.phase = after_dev_card(s);
+}
+
+/// Where a development card's own phases hand control back.
+///
+/// The same `ROLLED` question `after_robber` asks, and for the same reason: a
+/// card can be played on either side of the dice, so "back to Main" is only
+/// right once the dice have been thrown. Returning `Main` unconditionally would
+/// skip the roll and cost the owner a turn of production — which is exactly the
+/// bug the pre-roll golden tests are there to catch.
+#[inline]
+fn after_dev_card(s: &GameState) -> Phase {
+    if s.turn_flags & flags::ROLLED != 0 {
         Phase::Main
     } else {
         Phase::Roll
-    };
+    }
 }
 
 fn end_turn(s: &mut GameState) {

@@ -147,7 +147,12 @@ pub const PHASE_KINDS: [u32; crate::state::N_PHASES] = {
     let mut t = [0u32; crate::state::N_PHASES];
     t[Phase::SetupSettlement as usize] = bit(K_BUILD_SETTLEMENT);
     t[Phase::SetupRoad as usize] = bit(K_BUILD_ROAD);
-    t[Phase::Roll as usize] = bit(K_ROLL) | bit(K_PLAY_KNIGHT);
+    // Any development card may be played before the dice, not just the knight.
+    t[Phase::Roll as usize] = bit(K_ROLL)
+        | bit(K_PLAY_KNIGHT)
+        | bit(K_PLAY_ROAD_BUILDING)
+        | bit(K_PLAY_YEAR_OF_PLENTY)
+        | bit(K_PLAY_MONOPOLY);
     t[Phase::Discard as usize] = bit(K_DISCARD);
     t[Phase::MoveRobber as usize] = bit(K_MOVE_ROBBER);
     // No `K_SKIP`: with no target to steal from, `apply` leaves `MoveRobber`
