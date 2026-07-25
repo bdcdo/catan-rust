@@ -117,6 +117,26 @@ pub fn play_game<P: Policies>(
     policies: &mut P,
     stats: &mut Stats,
 ) -> Outcome {
+    play_game_capped(seed, board, policies, stats, MAX_ACTIONS)
+}
+
+/// [`play_game`] with the action bound as a parameter.
+///
+/// The bound exists to catch a rules bug that stalls a game, and a constant makes
+/// that path untestable: reaching 100 000 actions needs the very bug the bound is
+/// there to survive. So the increment, the early break, and the `winner == None`
+/// that follows were dead code as far as the suite was concerned — every test
+/// asserts `stalemates == 0`, which is exactly the assertion a broken counter
+/// would also satisfy.
+///
+/// A small `cap` reaches all three in a few microseconds.
+pub fn play_game_capped<P: Policies>(
+    seed: u64,
+    board: &Board,
+    policies: &mut P,
+    stats: &mut Stats,
+    cap: u32,
+) -> Outcome {
     let mut s = GameState::new(seed, board);
     let mut decisions: u32 = 0;
     let mut actions: u32 = 0;
@@ -157,8 +177,14 @@ pub fn play_game<P: Policies>(
         rules::apply(&mut s, board, la.select_with(&counts, k));
 
         actions += 1;
-        if actions >= MAX_ACTIONS {
-            stats.stalemates += 1;
+        if actions >= cap {
+            // A game whose final action is also the capped one is a win, not a
+            // stalemate. Without this test it was counted as both: `stalemates`
+            // went up and `winner` still returned the owner, so one game
+            // contributed to two mutually exclusive tallies.
+            if s.phase != Phase::GameOver {
+                stats.stalemates += 1;
+            }
             break;
         }
     }
@@ -183,11 +209,27 @@ pub fn play_game<P: Policies>(
     }
 }
 
-/// Play `n` games with seeds `seed..seed + n`.
-pub fn play_many<P: Policies>(seed: u64, n: u64, board: &Board, policies: &mut P) -> Stats {
+/// Play `n` games with seeds `seed..seed + n`, building fresh policies for each.
+///
+/// The factory, rather than one `&mut P` reused across the batch, is what makes a
+/// failure replayable. With a shared policy the generator carried over, so game
+/// *i* of a batch was not the same game as `play_game(seed + i)` on its own —
+/// game 4237 of a 10 000-game run could only be reproduced by running the 4236
+/// games in front of it. Now each game is a function of its own seed, and
+/// `play_game(seed + i, board, &mut make(seed + i), ..)` reproduces it exactly.
+///
+/// `RandomPolicy::seats` is itself an `FnMut(u64) -> [RandomPolicy; 4]`, so the
+/// call site is `play_many(seed, n, &board, RandomPolicy::seats)`.
+pub fn play_many<P: Policies, F: FnMut(u64) -> P>(
+    seed: u64,
+    n: u64,
+    board: &Board,
+    mut make: F,
+) -> Stats {
     let mut stats = Stats::default();
     for i in 0..n {
-        play_game(seed.wrapping_add(i), board, policies, &mut stats);
+        let game_seed = seed.wrapping_add(i);
+        play_game(game_seed, board, &mut make(game_seed), &mut stats);
     }
     stats
 }
@@ -200,8 +242,7 @@ mod tests {
     #[test]
     fn random_games_finish() {
         let board = Board::standard();
-        let mut pol = RandomPolicy::seats(1);
-        let stats = play_many(1, 40, &board, &mut pol);
+        let stats = play_many(1, 40, &board, RandomPolicy::seats);
         assert_eq!(stats.games, 40);
         assert_eq!(stats.stalemates, 0, "no game should hit the action cap");
         assert_eq!(
@@ -209,17 +250,35 @@ mod tests {
             40,
             "every game must have a winner"
         );
-        assert!(
-            stats.decisions_per_game() > 100.0,
-            "suspiciously short games: {}",
-            stats.decisions_per_game()
-        );
+        // Bound to a local so the message argument is evaluated on the happy path
+        // too: a call that only runs when an assertion fails is a call nothing
+        // exercises.
+        let dpg = stats.decisions_per_game();
+        assert!(dpg > 100.0, "suspiciously short games: {dpg}");
+    }
+
+    /// Every game in a batch is the game its own seed produces on its own.
+    ///
+    /// This is what the policy factory buys. Before it, the generator carried
+    /// over between games, so reproducing game *i* of a batch meant replaying the
+    /// *i* games in front of it.
+    #[test]
+    fn a_game_in_a_batch_is_the_same_game_on_its_own() {
+        let board = Board::standard();
+        let batch = play_many(500, 6, &board, RandomPolicy::seats);
+
+        let mut alone = Stats::default();
+        for i in 0..6u64 {
+            let seed = 500 + i;
+            play_game(seed, &board, &mut RandomPolicy::seats(seed), &mut alone);
+        }
+        assert_eq!(batch, alone, "a batch is not its games run one at a time");
     }
 
     #[test]
     fn the_phase_histograms_add_up_to_the_totals() {
         let board = Board::standard();
-        let stats = play_many(1, 40, &board, &mut RandomPolicy::seats(1));
+        let stats = play_many(1, 40, &board, RandomPolicy::seats);
         assert_eq!(stats.phase_actions.iter().sum::<u64>(), stats.actions);
         assert_eq!(stats.phase_decisions.iter().sum::<u64>(), stats.decisions);
         for p in 0..N_PHASES {
@@ -233,9 +292,96 @@ mod tests {
     #[test]
     fn the_same_seed_replays_exactly() {
         let board = Board::standard();
-        let a = play_many(7, 5, &board, &mut RandomPolicy::seats(3));
-        let b = play_many(7, 5, &board, &mut RandomPolicy::seats(3));
+        let a = play_many(7, 5, &board, RandomPolicy::seats);
+        let b = play_many(7, 5, &board, RandomPolicy::seats);
         assert_eq!(a, b);
+    }
+
+    /// The action bound, and the two tallies that hang off it.
+    ///
+    /// Every other test in the suite asserts `stalemates == 0`, which a counter
+    /// that never incremented would also satisfy. Capping a real game part-way
+    /// through is the only way to see the branch run.
+    #[test]
+    fn a_capped_game_is_a_stalemate_with_no_winner() {
+        let board = Board::standard();
+        let mut stats = Stats::default();
+        let out = play_game_capped(1, &board, &mut RandomPolicy::seats(1), &mut stats, 50);
+
+        assert_eq!(out.actions, 50, "the cap is the number of actions applied");
+        assert_eq!(out.winner, None, "an abandoned game has no winner");
+        assert_eq!(stats.stalemates, 1);
+        assert_eq!(stats.games, 1);
+        assert_eq!(
+            stats.winners.iter().sum::<u64>(),
+            0,
+            "an abandoned game must not be credited to any seat"
+        );
+    }
+
+    /// A game whose last action is also the capped one is a win, not both.
+    ///
+    /// The bound used to be checked without asking whether the game had just
+    /// ended, so such a game incremented `stalemates` *and* was returned with a
+    /// winner — one game in two mutually exclusive tallies.
+    #[test]
+    fn a_game_that_ends_on_the_capped_action_is_not_a_stalemate() {
+        let board = Board::standard();
+
+        // Find the exact length of a real game, then cap at precisely that.
+        let mut probe = Stats::default();
+        let full = play_game(1, &board, &mut RandomPolicy::seats(1), &mut probe);
+        assert_eq!(probe.stalemates, 0);
+
+        let mut stats = Stats::default();
+        let out = play_game_capped(
+            1,
+            &board,
+            &mut RandomPolicy::seats(1),
+            &mut stats,
+            full.actions,
+        );
+        assert_eq!(out.winner, full.winner, "same game, same winner");
+        assert_eq!(
+            stats.stalemates, 0,
+            "a game that finished on the capped action is not abandoned"
+        );
+        assert_eq!(stats.winners.iter().sum::<u64>(), 1);
+    }
+
+    /// The `games == 0` guards in the three ratio methods.
+    ///
+    /// They are there so a caller cannot divide by zero; nothing reached them,
+    /// because every other test measures a batch that ran.
+    #[test]
+    fn an_empty_stats_reports_zero_rather_than_dividing_by_zero() {
+        let empty = Stats::default();
+        assert_eq!(empty.games, 0);
+        assert_eq!(empty.decisions_per_game(), 0.0);
+        assert_eq!(empty.actions_per_game(), 0.0);
+        assert_eq!(empty.turns_per_game(), 0.0);
+        assert_eq!(empty.win_rates(), [0.0; N_PLAYERS]);
+    }
+
+    /// `actions_per_game` and `turns_per_game` on a batch that ran.
+    ///
+    /// Both were reachable only from the `#[ignore]`d throughput gate and from
+    /// the CLI, so a normal test run never called either — including the one the
+    /// README calls "the number that survives every change to the decision
+    /// model".
+    #[test]
+    fn the_per_game_ratios_agree_with_their_totals() {
+        let board = Board::standard();
+        let stats = play_many(1, 8, &board, RandomPolicy::seats);
+        assert_eq!(stats.games, 8);
+        assert!((stats.actions_per_game() - stats.actions as f64 / 8.0).abs() < 1e-9);
+        assert!((stats.turns_per_game() - stats.turns as f64 / 8.0).abs() < 1e-9);
+        assert!((stats.decisions_per_game() - stats.decisions as f64 / 8.0).abs() < 1e-9);
+        // Actions exceed decisions because forced positions are elided from one
+        // and not the other, and turns are far fewer than either.
+        assert!(stats.actions_per_game() > stats.decisions_per_game());
+        assert!(stats.decisions_per_game() > stats.turns_per_game());
+        assert!((stats.win_rates().iter().sum::<f64>() - 1.0).abs() < 1e-9);
     }
 
     #[cfg(debug_assertions)]

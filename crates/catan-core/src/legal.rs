@@ -62,8 +62,17 @@ pub const fn flag_of(a: Action) -> Option<u32> {
         K_PLAY_YEAR_OF_PLENTY => Some(flag::PLAY_YEAR_OF_PLENTY),
         K_PLAY_MONOPOLY => Some(flag::PLAY_MONOPOLY),
         K_DISCARD => Some(flag::DISCARD),
-        K_CHOOSE_RESOURCE => Some(flag::CHOOSE_RESOURCE + a.arg() as u32),
-        K_STEAL_FROM => Some(flag::STEAL_FROM + a.arg() as u32),
+        // These two are the only kinds whose argument becomes a bit position, so
+        // they are the only two where a malformed action can land on the wrong
+        // bit. `generate` never produces one — but `contains` is public and takes
+        // any `Action`, and `Action::new` will build whatever it is handed.
+        // Unbounded, `CHOOSE_RESOURCE` with arg 5 aliases onto the first
+        // `STEAL_FROM` bit and reports a steal as legal, and `STEAL_FROM` with
+        // arg 19 asks `contains` to shift a `u32` by 32.
+        K_CHOOSE_RESOURCE if (a.arg() as usize) < N_RESOURCES => {
+            Some(flag::CHOOSE_RESOURCE + a.arg() as u32)
+        }
+        K_STEAL_FROM if (a.arg() as usize) < N_PLAYERS => Some(flag::STEAL_FROM + a.arg() as u32),
         K_SKIP => Some(flag::SKIP),
         _ => None,
     }
@@ -133,11 +142,6 @@ impl LegalActions {
         total(&self.counts())
     }
 
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.count() == 0
-    }
-
     /// The `k`-th legal action in canonical order. `k` must be `< count()`.
     ///
     /// A wrapper over [`select_with`](Self::select_with) for callers that do not
@@ -152,7 +156,6 @@ impl LegalActions {
     #[inline]
     pub fn select_with(&self, counts: &Counts, k: u32) -> Action {
         debug_assert_eq!(*counts, self.counts(), "counts belong to another set");
-        debug_assert!(k < total(counts), "action index {k} out of range");
         let mut k = k;
 
         let c = counts[0];
@@ -194,7 +197,21 @@ impl LegalActions {
         }
         k -= c;
 
-        FLAG_ACTION[select_bit_u64(self.flags as u64, k) as usize]
+        // The last category is bounded like the other five rather than being the
+        // fallthrough, which is what makes an out-of-range `k` a diagnostic.
+        //
+        // It used to be an unconditional `FLAG_ACTION[..]` guarded only by a
+        // `debug_assert!(k < total)`. In a release build, asking an empty set for
+        // action 0 therefore reported `index out of bounds: the len is 18 but the
+        // index is 64` — `select_bit` returns 64 for an empty mask — from a
+        // function three levels below the one with the actual bug. The comparison
+        // here costs what the elided bounds check cost, and the message is now the
+        // same in both profiles.
+        let c = counts[5];
+        if k < c {
+            return FLAG_ACTION[select_bit_u64(self.flags as u64, k) as usize];
+        }
+        out_of_range(total(counts))
     }
 
     /// Whether `a` is in this set. Used by the reference cross-check and by
@@ -220,6 +237,22 @@ impl LegalActions {
     }
 }
 
+/// The diagnostic for selecting an action a set does not contain.
+///
+/// `#[cold]` and out of line so the hot path carries a jump to it and nothing
+/// else. The one reachable way to get here is a state with no legal action at
+/// all, which is why the message names that case first: every phase has been
+/// traced and none can produce it, so if this ever fires the bug is in
+/// `generate`, not in the caller's arithmetic.
+#[cold]
+#[inline(never)]
+fn out_of_range(total: u32) -> ! {
+    if total == 0 {
+        panic!("no legal action in this position: generate produced an empty set");
+    }
+    panic!("action index out of range: this set has {total}");
+}
+
 /// Index of the `k`-th set bit of `m`, zero-based.
 #[inline]
 pub fn select_bit_u64(m: u64, k: u32) -> u32 {
@@ -230,6 +263,13 @@ pub fn select_bit_u64(m: u64, k: u32) -> u32 {
         // on Intel and on Zen 3 and later. It is microcoded and 6-100x slower
         // on Zen 1/2, which is why `target-cpu=native` is banned in the README:
         // it would silently select this path there.
+        //
+        // SAFETY: `_pdep_u64` requires the BMI2 target feature, which the
+        // enclosing `cfg` guarantees is enabled for this compilation unit — so
+        // the instruction is present on any CPU that can run this binary at all.
+        // It reads no memory and has no other precondition; `k >= 64` would
+        // deposit nothing and yield 64, which the `debug_assert` above rules out
+        // and `select_with` turns into a diagnostic rather than a bad index.
         unsafe { core::arch::x86_64::_pdep_u64(1u64 << k, m).trailing_zeros() }
     }
     #[cfg(not(all(target_arch = "x86_64", target_feature = "bmi2")))]
@@ -273,10 +313,10 @@ mod tests {
         // The insurance policy for the one piece of arch-specific code here.
         let mut s = seed_state(1234);
         for _ in 0..10_000 {
-            let m = ((next_u32(&mut s) as u64) << 32) | next_u32(&mut s) as u64;
-            if m == 0 {
-                continue;
-            }
+            // `.max(1)` rather than a `continue` guard: an all-zero draw has
+            // probability 2^-64, so the guard was a branch no run would ever
+            // take, and a line the suite could never cover.
+            let m = (((next_u32(&mut s) as u64) << 32) | next_u32(&mut s) as u64).max(1);
             let k = next_u32(&mut s) % m.count_ones();
             assert_eq!(
                 select_bit_u64(m, k),
@@ -364,7 +404,6 @@ mod tests {
     #[test]
     fn empty_set_counts_zero() {
         assert_eq!(LegalActions::EMPTY.count(), 0);
-        assert!(LegalActions::EMPTY.is_empty());
         assert_eq!(LegalActions::default(), LegalActions::EMPTY);
     }
 }

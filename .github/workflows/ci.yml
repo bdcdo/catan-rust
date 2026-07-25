@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
 
+# `on: push` plus `on: pull_request` means every push to a PR branch ran `ci`
+# twice, and nothing cancelled a superseded run. One group per workflow per ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
@@ -12,14 +18,18 @@ jobs:
   check:
     runs-on: ubuntu-latest
     # A property test that fails shrinks by replaying whole games. The shrink is
-    # bounded in `proptest_rules.rs`, but the six-hour default is not a backstop,
-    # it is a way to burn a day finding out.
+    # bounded in `tests/common/mod.rs`, but the six-hour default is not a
+    # backstop, it is a way to burn a day finding out.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      # rust-toolchain.toml pins the version; this action honours it.
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned to the same version as rust-toolchain.toml, and deliberately not
+      # `@stable`. This action does NOT read rust-toolchain.toml — the previous
+      # comment here claimed it did. It worked only because rustup honours the
+      # file whenever cargo runs in-tree, which meant the job downloaded a second
+      # toolchain and installed rustfmt and clippy for the wrong one.
+      - uses: dtolnay/rust-toolchain@1.94.1
         with:
           components: rustfmt, clippy
 
@@ -28,14 +38,68 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # Debug assertions ON: this is where the check-ratio bound and the
       # generate-equals-filter property actually run.
-      - run: cargo test --workspace
+      - run: cargo test --workspace --locked
 
       # And again without them, because a bug that only exists when assertions
       # are compiled out is exactly the kind this engine can hide.
-      - run: cargo test --workspace --release
+      - run: cargo test --workspace --release --locked
 
-      - run: cargo build --workspace --release
+      - run: cargo build --workspace --release --locked
+
+  # The one `unsafe` block in the crate — the `_pdep_u64` arm of
+  # `select_bit_u64` — is behind `target_feature = "bmi2"`, which the default
+  # x86-64 baseline does not enable. Until this job existed, no build CI produced
+  # contained it, and `pdep_and_portable_agree` compared the portable path
+  # against itself.
+  bmi2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -C target-feature=+bmi2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bmi2
+      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --release --locked
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94.1
+        with:
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      # Two reports, each gated on its own 100%. See the header of the script for
+      # why they cannot be merged into one.
+      - run: scripts/coverage.sh
+
+  # Branch coverage needs `-Zcoverage-options=branch`, which is nightly-only, and
+  # the project is pinned to 1.94.1 on purpose. So the fourth number gets its own
+  # job on its own toolchain rather than unpinning everything for it.
+  coverage-branches:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage-branches
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - run: scripts/coverage-branches.sh
+        env:
+          RUSTUP_TOOLCHAIN: nightly

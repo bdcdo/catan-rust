@@ -76,6 +76,17 @@ seed 1 (`catan-cli playout --games 20000 --seed 1`):
 which is why the Catanatron comparison hangs on it rather than on `actions/game`
 or `decisions/game`.
 
+**The games moved once, deliberately.** `play_many` used to reuse one policy array
+across a whole batch, so game *i* was not the game its own seed produces on its
+own — reproducing game 4237 of a 10 000-game run meant replaying the 4236 in front
+of it. It now builds policies per game, which makes every game independently
+replayable and changes the batch. Measured on one runner, before against after:
+`actions/game` 960.7 → 966.9, `turns/game` 313.3 → 315.2, win rate by seat
+24.7/25.2/25.1/25.0 → 24.6/25.1/25.6/24.8. Throughput is *not* claimed to have
+moved: over three interleaved rounds of 20 000 games the baseline's own `actions/s`
+spanned 9.35–10.30 M on this shared runner and the new build sat inside that
+range, so the sample cannot separate them.
+
 `turns/game` matching Catanatron's published figure for random agents is weak
 but real evidence that the rules agree; the differential replay at M3 is what
 will settle it. Full numbers and the profile breakdown are in
@@ -152,7 +163,36 @@ cargo run -p catan-cli --release -- size
 cargo run -p catan-cli --release -- playout --games 10000 --seed 42
 cargo bench -p catan-core
 cargo test --profile bench -- --ignored --nocapture   # the M2 throughput gate
+
+scripts/coverage.sh                 # 100% regions/functions/lines, twice: default and +bmi2
+scripts/coverage-branches.sh        # the fourth number; needs a nightly toolchain
+PROPTEST_UNPINNED=1 PROPTEST_CASES=1500 cargo test --release --test proptest_rules
 ```
+
+### Coverage
+
+`scripts/coverage.sh` requires `cargo llvm-cov` and the `llvm-tools` component,
+and it gates **two** reports at 100% rather than one: the default build and
+`-C target-feature=+bmi2`. Two, because a `cfg` arm a build does not compile is
+not in that build's denominator — `counters.rs` has a `debug_assertions` counter
+and a release stub, and `select_bit_u64` has a `pdep` arm and a portable one, and
+no single build contains both halves of either pair. Merging the runs does not
+work: `llvm-cov report` given objects whose coverage mappings disagree reports
+`N functions have mismatched data` and discards the records rather than unioning
+them, so the totals do not move. Measured, not assumed.
+
+Branch coverage needs `-Zcoverage-options=branch`, which is nightly-only, so it
+has its own script and its own toolchain rather than unpinning the project.
+
+The property tests are **seeded**. They used to draw from the operating system,
+so the same commit could be green on one run and red on the next — a merge gate
+that is also a coin flip. `PROPTEST_UNPINNED=1` is what does the exploring, and
+`PROPTEST_CASES` scales either.
+
+Coverage is not the same claim as correctness, and the two are tracked
+separately: `tests/rules_of_catan.rs` opens with a table of every rule this engine
+models and the test that holds it, because an engine that charged two cards for a
+settlement would be 100% covered and completely wrong.
 
 Benchmark numbers are only comparable within a single runner class. Do not set
 `target-cpu=native` in `.cargo/config.toml`: it silently invalidates every

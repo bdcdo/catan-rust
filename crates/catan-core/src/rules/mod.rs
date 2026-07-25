@@ -283,6 +283,31 @@ const fn changes_score(kind: u8) -> bool {
     )
 }
 
+/// The diagnostic for an action the phase does not admit.
+///
+/// `apply` does not check legality: `generate` is the authority, and the playout
+/// loop only ever hands back something `generate` produced. So these arms are
+/// unreachable, and they used to say so with `debug_assert!(false, ..)` — which
+/// meant a release build handed a malformed action silently did nothing and
+/// returned, leaving the caller to find out several actions later.
+///
+/// Diverging in both profiles costs nothing on the legal path: the match already
+/// dispatches on the kind, and this is the arm control reaches only after every
+/// other one has failed to match. `#[cold]` and out of line keeps it out of the
+/// instruction stream.
+#[cold]
+#[inline(never)]
+fn illegal(kind: u8, phase: Phase) -> ! {
+    panic!("action kind {kind} is not legal in {phase:?}")
+}
+
+/// The diagnostic for buying a development card the deck cannot supply.
+#[cold]
+#[inline(never)]
+fn empty_deck() -> ! {
+    panic!("bought a development card from an empty deck")
+}
+
 /// Apply `a`, which must be legal in the current position.
 pub fn apply(s: &mut GameState, board: &Board, a: Action) {
     let p = s.current as usize;
@@ -333,7 +358,7 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
                 }
             }
             k if play_dev_card(s, p, k) => {}
-            k => debug_assert!(false, "kind {k} illegal in Roll"),
+            k => illegal(k, Phase::Roll),
         },
 
         Phase::Discard => {
@@ -407,16 +432,20 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
                         s.players[p].devs[k as usize] += 1;
                         s.bought_this_turn[k as usize] += 1;
                     }
-                    None => debug_assert!(false, "bought from an empty deck"),
+                    // `generate` gates `BUY_DEV` on `deck_has_cards`, so an
+                    // empty deck here means generation and application
+                    // disagree — which is worth a panic, not a no-op.
+                    None => empty_deck(),
                 }
             }
             k if play_dev_card(s, p, k) => {}
             K_END_TURN => end_turn(s),
-            k => debug_assert!(false, "kind {k} illegal in Main"),
+            k => illegal(k, Phase::Main),
         },
 
         Phase::RoadBuilding1 | Phase::RoadBuilding2 => {
-            let second = s.phase == Phase::RoadBuilding2;
+            let phase = s.phase;
+            let second = phase == Phase::RoadBuilding2;
             match a.kind() {
                 K_BUILD_ROAD => {
                     place_road(s, p, a.arg());
@@ -428,12 +457,13 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
                 }
                 // Nothing legal to place: the rest of the card is forfeited.
                 K_SKIP => s.phase = after_dev_card(s),
-                k => debug_assert!(false, "kind {k} illegal in RoadBuilding"),
+                k => illegal(k, phase),
             }
         }
 
         Phase::YearOfPlenty1 | Phase::YearOfPlenty2 => {
-            let second = s.phase == Phase::YearOfPlenty2;
+            let phase = s.phase;
+            let second = phase == Phase::YearOfPlenty2;
             match a.kind() {
                 K_CHOOSE_RESOURCE => {
                     let r = a.arg() as usize;
@@ -446,7 +476,7 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
                     };
                 }
                 K_SKIP => s.phase = after_dev_card(s),
-                k => debug_assert!(false, "kind {k} illegal in YearOfPlenty"),
+                k => illegal(k, phase),
             }
         }
 
@@ -464,7 +494,7 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
             s.phase = after_dev_card(s);
         }
 
-        Phase::GameOver => debug_assert!(false, "an action was applied after the game ended"),
+        Phase::GameOver => illegal(a.kind(), Phase::GameOver),
     }
 
     match a.kind() {

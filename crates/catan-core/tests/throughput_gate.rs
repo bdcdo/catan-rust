@@ -35,13 +35,11 @@ fn m2_throughput_gate() {
 
     // One untimed pass so the measurement is not paying for cold caches.
     {
-        let mut warmup = RandomPolicy::seats(SEED);
-        sim::play_many(SEED, 20, &board, &mut warmup);
+        sim::play_many(SEED, 20, &board, RandomPolicy::seats);
     }
 
-    let mut policies = RandomPolicy::seats(SEED);
     let t0 = std::time::Instant::now();
-    let stats = sim::play_many(SEED, GAMES, &board, &mut policies);
+    let stats = sim::play_many(SEED, GAMES, &board, RandomPolicy::seats);
     let secs = t0.elapsed().as_secs_f64();
 
     let games_per_sec = stats.games as f64 / secs;
@@ -65,9 +63,15 @@ fn m2_throughput_gate() {
     // Actions, not decisions: eliding forced states moves decisions/game
     // without a single rule changing, so it is the wrong thing to hang a
     // rules-bug detector on.
+    //
+    // The band was 300..3000 — a 10x window around a measured 966, loose enough
+    // that a substantial rules regression fits inside it and the guard never
+    // fires. 700..1300 is roughly +/-35%, which still absorbs the board and
+    // policy variance a shared runner sees while being a bound that could
+    // actually be crossed.
     let apg = stats.actions_per_game();
     assert!(
-        (300.0..3000.0).contains(&apg),
+        (700.0..1300.0).contains(&apg),
         "actions/game is {apg:.0}, which points at a rules bug rather than a \
          performance problem -- diagnose game length first"
     );

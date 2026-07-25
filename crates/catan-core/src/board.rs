@@ -219,7 +219,8 @@ mod tests {
             (dq.abs() + dr.abs() + (dq + dr).abs()) / 2 == 1
         };
         for w in SPIRAL.windows(2) {
-            assert!(adj(w[0], w[1]), "spiral jumps from {} to {}", w[0], w[1]);
+            let (a, b) = (w[0], w[1]);
+            assert!(adj(a, b), "spiral jumps from {a} to {b}");
         }
         assert!(adj(SPIRAL[11], SPIRAL[0]), "outer ring must close");
         assert!(adj(SPIRAL[17], SPIRAL[12]), "inner ring must close");
@@ -345,11 +346,8 @@ mod tests {
         // covering exactly one layout, which is the thing this is here to fix.
         let deserts: std::collections::BTreeSet<u8> =
             (0..200u64).map(|s| Board::shuffled(s).desert).collect();
-        assert!(
-            deserts.len() > 10,
-            "the desert only landed on {} distinct hexes",
-            deserts.len()
-        );
+        let distinct = deserts.len();
+        assert!(distinct > 10, "the desert only landed on {distinct} hexes");
         assert_eq!(Board::shuffled(7).desert, Board::shuffled(7).desert);
     }
 }

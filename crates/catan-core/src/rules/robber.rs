@@ -101,8 +101,18 @@ pub fn steal(s: &mut GameState, thief: usize, victim: usize) {
             s.players[victim].hand = hand;
             s.players[thief].hand[r as usize] += 1;
         }
-        None => debug_assert!(false, "steal from an empty hand"),
+        // `steal_targets` gates `Phase::Steal` on the victim holding a card, so
+        // an empty hand here means generation and application disagree.
+        // Diverging in both profiles rather than only in debug: silently
+        // stealing nothing is the failure that would be hardest to notice.
+        None => empty_hand(),
     }
+}
+
+#[cold]
+#[inline(never)]
+fn empty_hand() -> ! {
+    panic!("stole from a player with no cards")
 }
 
 #[cfg(test)]

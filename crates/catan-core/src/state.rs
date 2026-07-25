@@ -66,11 +66,6 @@ impl Phase {
     pub const fn index(self) -> usize {
         self as usize
     }
-
-    #[inline]
-    pub const fn name(self) -> &'static str {
-        PHASE_NAMES[self.index()]
-    }
 }
 
 // `GameOver` is the last variant, so this pins the table to the enum: adding a
@@ -130,11 +125,6 @@ impl PlayerState {
     #[inline]
     pub fn hand_size(&self) -> u32 {
         self.hand.iter().map(|&c| c as u32).sum()
-    }
-
-    #[inline]
-    pub fn dev_count(&self) -> u32 {
-        self.devs.iter().map(|&c| c as u32).sum()
     }
 
     /// Piece counts are popcounts, not stored fields: zero bytes, one cycle.
@@ -286,16 +276,6 @@ impl GameState {
         self.turn < SETUP_TURNS
     }
 
-    #[inline]
-    pub fn me(&self) -> &PlayerState {
-        &self.players[self.current as usize]
-    }
-
-    #[inline]
-    pub fn me_mut(&mut self) -> &mut PlayerState {
-        &mut self.players[self.current as usize]
-    }
-
     /// Every road on the board, regardless of owner.
     #[inline]
     pub fn all_roads(&self) -> u128 {
@@ -433,6 +413,16 @@ mod tests {
 
     // The M0 size gate is not a test: the `const _` block above makes it a
     // compile error, so a runtime assertion here could never fire.
+
+    /// `assert_copy` is instantiated in const context only, so it is compiled but
+    /// never executed. Calling it here costs nothing and keeps the bound it
+    /// asserts — `Copy + Send + Sync`, which M5's rayon fan-out depends on —
+    /// from being the one line in the file that no build has ever run.
+    #[test]
+    fn the_state_is_copy_send_and_sync() {
+        assert_copy::<GameState>();
+        assert_copy::<PlayerState>();
+    }
 
     #[test]
     fn turn_order_is_a_snake_through_setup_then_plain() {

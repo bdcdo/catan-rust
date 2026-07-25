@@ -135,15 +135,22 @@ impl core::fmt::Debug for Action {
     }
 }
 
+/// One kind as a bit in a [`PHASE_KINDS`] mask.
+///
+/// Hoisted out of the `PHASE_KINDS` initialiser: nested inside it, it was a
+/// function only the const evaluator could ever call, so no compiled build
+/// contained it and nothing could test it.
+#[inline]
+const fn bit(k: u8) -> u32 {
+    1u32 << k
+}
+
 /// Which action kinds may appear in each phase, as a bitmask over kinds.
 ///
 /// Used by a property test: every generated action must be legal *for its
 /// phase*, which catches a whole class of dispatch mistakes before they turn
 /// into rules bugs.
 pub const PHASE_KINDS: [u32; crate::state::N_PHASES] = {
-    const fn bit(k: u8) -> u32 {
-        1u32 << k
-    }
     let mut t = [0u32; crate::state::N_PHASES];
     t[Phase::SetupSettlement as usize] = bit(K_BUILD_SETTLEMENT);
     t[Phase::SetupRoad as usize] = bit(K_BUILD_ROAD);
@@ -222,6 +229,28 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), ACTION_SPACE);
+    }
+
+    /// `bit` is private and every use of it is inside a `const` initialiser, so
+    /// without this it is a function no compiled build ever calls.
+    #[test]
+    fn one_kind_is_one_bit() {
+        assert_eq!(bit(0), 1);
+        assert_eq!(bit(K_END_TURN), 1 << K_END_TURN);
+        for k in 0..N_KINDS as u8 {
+            assert_eq!(bit(k).count_ones(), 1);
+            assert_eq!(bit(k).trailing_zeros(), k as u32);
+        }
+        // And the table it builds is the union of the bits it was given.
+        for (p, &mask) in PHASE_KINDS.iter().enumerate() {
+            for k in 0..N_KINDS as u8 {
+                assert_eq!(
+                    mask & bit(k) != 0,
+                    mask & (1u32 << k) != 0,
+                    "phase {p}, kind {k}"
+                );
+            }
+        }
     }
 
     #[test]
