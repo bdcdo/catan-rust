@@ -20,6 +20,8 @@ use super::coords::{CORNER_OFFSETS, hex_center, hexes, vertex_before};
 pub const N_HEXES: usize = 19;
 pub const N_INTERSECTIONS: usize = 54;
 pub const N_EDGES: usize = 72;
+pub const N_COASTAL: usize = 30;
+pub const N_PORTS: usize = 9;
 
 /// Sentinel for an absent entry in the fixed-width adjacency arrays.
 pub const NONE: u8 = 255;
@@ -55,6 +57,10 @@ pub struct Tables {
     pub edge_adjacent: [u128; N_EDGES],
     /// The 30 coastal edges (those belonging to exactly one hex).
     pub boundary_edges: u128,
+    /// The same 30 edges in walk order around the coastline, starting from the
+    /// lowest-numbered boundary edge. Ports are placed by position in this
+    /// sequence, which is far more legible than raw edge ids.
+    pub coastline: [u8; N_COASTAL],
     /// Axial coordinates of each hex, for diagnostics and port transcription.
     pub hex_coords: [(i8, i8); N_HEXES],
     /// Integer coordinates of each intersection, for diagnostics.
@@ -270,6 +276,43 @@ pub const fn build() -> Tables {
         e += 1;
     }
 
+    // ---- walk the coastline ------------------------------------------------
+    // Deterministic start: the lowest-numbered boundary edge, walking toward
+    // its higher-numbered endpoint. Nothing depends on which way round this
+    // goes, only that it is fixed.
+    let mut start = 0usize;
+    while boundary_edges & (1u128 << start) == 0 {
+        start += 1;
+    }
+    let mut coastline = [NONE; N_COASTAL];
+    coastline[0] = start as u8;
+    let mut prev = start as u8;
+    let mut v = edge_ends[start].1;
+    let mut i = 1;
+    while i < N_COASTAL {
+        let mut next = NONE;
+        let mut c = 0;
+        while c < 3 {
+            let cand = intersection_edges[v as usize][c];
+            if cand != NONE && cand != prev && boundary_edges & (1u128 << cand) != 0 {
+                next = cand;
+                break;
+            }
+            c += 1;
+        }
+        assert!(next != NONE, "a coastal vertex has two coastal edges");
+        coastline[i] = next;
+        let (a, b) = edge_ends[next as usize];
+        v = if a == v { b } else { a };
+        prev = next;
+        i += 1;
+    }
+    // The walk must close: after 30 edges we are back at the start's other end.
+    assert!(
+        v == edge_ends[start].0,
+        "the coastline must be a single closed cycle of 30 edges"
+    );
+
     Tables {
         hex_intersections,
         hex_edges,
@@ -283,6 +326,7 @@ pub const fn build() -> Tables {
         edge_end_mask,
         edge_adjacent,
         boundary_edges,
+        coastline,
         hex_coords,
         vertex_coords: uniq,
     }

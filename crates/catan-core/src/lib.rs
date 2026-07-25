@@ -12,4 +12,16 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod action;
+pub mod board;
+pub mod cards;
+pub mod counters;
+pub mod legal;
+pub mod rng;
+pub mod state;
 pub mod topology;
+
+pub use action::Action;
+pub use board::Board;
+pub use legal::LegalActions;
+pub use state::{GameState, N_PLAYERS, Phase, PlayerState};

@@ -8,7 +8,7 @@
 pub mod coords;
 pub mod derive;
 
-pub use derive::{N_EDGES, N_HEXES, N_INTERSECTIONS, NONE, Tables};
+pub use derive::{N_COASTAL, N_EDGES, N_HEXES, N_INTERSECTIONS, N_PORTS, NONE, Tables};
 
 /// The one instance. Field access on it constant-folds, so the flat aliases
 /// below are exactly as cheap as hand-written literals would have been.
@@ -29,6 +29,84 @@ pub const EDGE_ENDS: [(u8, u8); N_EDGES] = T.edge_ends;
 pub const EDGE_END_MASK: [u64; N_EDGES] = T.edge_end_mask;
 pub const EDGE_ADJACENT: [u128; N_EDGES] = T.edge_adjacent;
 pub const BOUNDARY_EDGES: u128 = T.boundary_edges;
+pub const COASTLINE: [u8; N_COASTAL] = T.coastline;
+
+/// Where the 9 ports sit along the 30-edge coastline.
+///
+/// Nine ports over thirty coastal edges leaves twenty-one free edges, which the
+/// physical board distributes as six gaps of two and three gaps of three — the
+/// repeating `2, 2, 3` pattern below. A gap of at least two guarantees no two
+/// ports share an intersection, which is the property the rules actually
+/// depend on.
+///
+/// The rotation of this pattern relative to a printed board is arbitrary (a
+/// board can be turned round), but the *arrangement* is not. Verified against
+/// Catanatron's port map at M3.
+const PORT_COASTAL_INDEX: [usize; N_PORTS] = [0, 3, 6, 10, 13, 16, 20, 23, 26];
+
+/// Edge ids carrying a port, in coastline order.
+pub const PORT_EDGES: [u8; N_PORTS] = {
+    let mut out = [NONE; N_PORTS];
+    let mut i = 0;
+    while i < N_PORTS {
+        out[i] = COASTLINE[PORT_COASTAL_INDEX[i]];
+        i += 1;
+    }
+    out
+};
+
+/// The two intersections of each port, as a mask.
+pub const PORT_INTERSECTIONS: [u64; N_PORTS] = {
+    let mut out = [0u64; N_PORTS];
+    let mut i = 0;
+    while i < N_PORTS {
+        out[i] = EDGE_END_MASK[PORT_EDGES[i] as usize];
+        i += 1;
+    }
+    out
+};
+
+const _: () = {
+    // The coastline is a permutation of the boundary edges.
+    let mut seen = 0u128;
+    let mut i = 0;
+    while i < N_COASTAL {
+        let e = COASTLINE[i];
+        assert!(
+            BOUNDARY_EDGES & (1u128 << e) != 0,
+            "coastline leaves the coast"
+        );
+        assert!(seen & (1u128 << e) == 0, "coastline repeats an edge");
+        seen |= 1u128 << e;
+        i += 1;
+    }
+    assert!(seen == BOUNDARY_EDGES);
+
+    // Consecutive coastline edges share an intersection.
+    let mut i = 0;
+    while i < N_COASTAL {
+        let a = COASTLINE[i];
+        let b = COASTLINE[(i + 1) % N_COASTAL];
+        assert!(
+            EDGE_END_MASK[a as usize] & EDGE_END_MASK[b as usize] != 0,
+            "coastline walk is not contiguous"
+        );
+        i += 1;
+    }
+
+    // No two ports share an intersection. This is the invariant that matters:
+    // a settlement can only ever grant one port per corner it sits on.
+    let mut used = 0u64;
+    let mut i = 0;
+    while i < N_PORTS {
+        let m = PORT_INTERSECTIONS[i];
+        assert!(m.count_ones() == 2);
+        assert!(used & m == 0, "two ports share an intersection");
+        used |= m;
+        i += 1;
+    }
+    assert!(used.count_ones() == 18, "9 ports touch 18 distinct corners");
+};
 pub const HEX_COORDS: [(i8, i8); N_HEXES] = T.hex_coords;
 pub const VERTEX_COORDS: [(i32, i32); N_INTERSECTIONS] = T.vertex_coords;
 
