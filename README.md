@@ -60,6 +60,13 @@ but real evidence that the rules agree; the differential replay at M3 is what
 will settle it. Full numbers and the profile breakdown are in
 [PERF.md](PERF.md).
 
+A later pass on a different machine took a further **+4.2%** by dropping the
+victory-point recompute at end of turn, which was a provable no-op — the cached
+totals are already current, and only the new owner has to be tested. Because it
+was measured on another runner, the figure above is not restated here; see
+[PERF.md](PERF.md#after-the-review-pass), which also records two optimisations
+that were measured and rejected, and the one large win still on the table.
+
 ## Design invariants
 
 These are load-bearing. Breaking one is a redesign, not a patch.

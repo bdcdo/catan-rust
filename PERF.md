@@ -1,23 +1,28 @@
 # Measured performance
 
-All numbers from one core of an Intel Xeon at 2.80 GHz (avx2 + bmi2),
-`rustc 1.94.1`, `--profile bench` (fat LTO, one codegen unit). Reproduce with:
+Everything down to [after the review pass](#after-the-review-pass) is from one
+core of an Intel Xeon at 2.80 GHz (avx2 + bmi2), `rustc 1.94.1`,
+`--profile bench` (fat LTO, one codegen unit). Reproduce with:
 
 ```sh
 cargo test --profile bench --test throughput_gate -- --ignored --nocapture
 cargo bench -p catan-core
 ```
 
-Benchmark numbers are only comparable within a single runner class.
+Benchmark numbers are only comparable within a single runner class. **The
+sections below are two separate measurement sessions on two different
+machines**, and their absolute numbers must not be compared across the divide.
+Each session is internally interleaved, so the before/after *within* a section
+is real.
 
-Two columns appear throughout: **M2** is the state at the M2 gate, **now** is
-after the review pass that gated the victory-point refresh and narrowed the
-production payout. Both were measured on the same runner in the same session,
-interleaved, so the comparison is real rather than remembered.
+Two columns appear through the first half: **M2** is the state at the M2 gate,
+**now** is after the review pass that gated the victory-point refresh and
+narrowed the production payout. The second half, [after the review
+pass](#after-the-review-pass), was measured later on a 2.10 GHz Xeon.
 
-The two builds play **byte-identical games** — same `decisions/game`, same
-`turns/game`, same per-seat win rates, same phase histogram over 20 000 games.
-None of the changes below alter a rule.
+Every build described here plays **byte-identical games** — same
+`decisions/game`, same `turns/game`, same per-seat win rates, same phase
+histogram over 20 000 games. None of the changes alter a rule.
 
 ## M2 gate
 
@@ -79,9 +84,11 @@ so each carries roughly a `GameState` copy of fixed overhead:
 
 The kinds that halved are exactly the ones that cannot change the score. Every
 `apply` used to end by recomputing all four players' victory points; now it does
-so only after the six kinds that can move a point — settlement, city, road (via
-longest road), buy_dev (the card may be a victory point), knight (largest army)
-and end_turn (a new owner, who may already be on ten). Rolling, trading,
+so only after the kinds that can move a point — settlement, city, road (via
+longest road), buy_dev (the card may be a victory point) and knight (largest
+army). At this point end_turn was on that list too, on the grounds that a new
+owner may already be on ten; the section below is about why it does not belong
+there. Rolling, trading,
 discarding, moving the robber, stealing, monopoly and year of plenty move
 resources and phases around and cannot touch a single point.
 
@@ -162,3 +169,80 @@ by. A `#[test]` asserts the two implementations agree on 10 000 random
 
 Selection is not currently on the critical path at these throughputs, so the
 default build stays portable. Revisit if a profile says otherwise.
+
+## After the review pass
+
+A later session on a **different runner** — one core of an Intel Xeon at
+2.10 GHz — so nothing in this section is comparable to the numbers above. It is
+internally interleaved and self-consistent.
+
+The build it compares against is the merge of the review pass, i.e. the `now`
+column above. Games stay byte-identical: `decisions/game` 965.8 and `turns/game`
+315.7 are unchanged, which is the guard that no rule moved.
+
+| | before | after |
+|---|---:|---:|
+| random games/s | 10 627 | **11 074** |
+| `apply/end_turn` | 37.7 ns | **25.1 ns** |
+| `playout/random_4p_games` | 5.91 ms | **5.60 ms** |
+
+Ten interleaved 50 000-game runs of each build. Every round favoured the new
+one, with no overlap between the ranges (10 373–10 763 against 10 824–11 192):
+**+4.2%**.
+
+Almost all of it is one line. `apply` used to end a turn by recomputing all four
+players' victory-point totals, on the grounds that the turn owner changes and
+only the owner can win. The first half of that is true and the second does not
+follow: `end_turn` changes *who* the owner is, not what anyone holds. Every
+cached `vps` is already current, because every path that moves a victory-point
+component — a settlement or city, a drawn victory-point card, largest army,
+longest road from a road built or a network cut — is one of the kinds
+`changes_score` lists and refreshes on the spot. The recompute was a provable
+no-op, and a one-byte comparison replaces it.
+
+It is worth 12.6 ns, and `end_turn` is about a third of every game — 316 turns
+against 970 decisions — so it is roughly four of the five nanoseconds per
+decision this pass saves. The rest is `LegalActions::count` and
+`LegalActions::select` no longer doing the same six popcounts twice on every
+decision.
+
+### Measured and rejected
+
+Two ideas that looked right and were not. Recorded so the next person does not
+spend the afternoon re-deriving them.
+
+**Skipping a producing hex that nobody has built on.** `distribute` runs all
+four players through four ANDs and four popcounts per producing hex, and most
+hexes are bare for much of a game, so gating on `corners & occupied == 0` looked
+free. It measures at nothing: 11 184 against 11 191 games/s, ranges fully
+overlapping. A roll turns at most two hexes, so the gate saves at most two
+four-player passes and costs a branch on every hex that does produce. The idea
+also makes `distribute` depend on `occupied` being current, which is a real
+coupling to pay for a non-effect.
+
+**Narrowing the longest-road DFS.** `apply/road` at 59.7 ns is the most
+expensive kind by a wide margin, which makes the DFS look like the target. It
+is not: a game builds at most 60 roads and 20 settlements against 970 decisions,
+so the whole recompute is on the order of 2% of total time. The microbenchmark
+is measuring a rare event. If it ever does matter, the cut is that a player's
+longest road is monotone between cuts, so on building edge `e` the new length is
+`max(old, longest path through e)` — a DFS from the two ends of `e` rather than
+from every vertex in `road_ends`.
+
+### The largest win still on the table
+
+`Phase::Roll` is 32.7% of all decisions and almost always offers exactly one
+action. Folding a forced roll into the preceding `apply` would remove close to
+30% of all decisions and would be worth far more than everything above put
+together.
+
+It is deliberately not done. It changes `decisions/game`, which invalidates the
+comparison against Catanatron's ~334 turns, and it changes the decision model
+that the M3 differential replay and the M4 search have to mirror. That is a
+design decision about what a decision *is*, not a micro-optimisation, and it
+belongs to whoever specifies the M3 adapter.
+
+Two other levers are untouched and worth naming: profile-guided optimisation,
+which is the usual next ~10% on a workload this branchy, and running games
+across cores — `play_many` is single-threaded because the M2 gate is defined on
+one core, not because anything in the engine resists it.
