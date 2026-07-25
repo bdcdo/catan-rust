@@ -29,14 +29,26 @@ pub fn reaward_largest_army(s: &mut GameState, p: usize) {
 /// wrong than six separate deltas scattered across `apply`. Twenty operations
 /// against a per-decision budget of roughly 1400 cycles is not worth splitting
 /// into a change-tracking scheme.
-///
-/// Only the turn owner can win. Largest army or longest road can transfer to
-/// somebody else in the middle of your turn and put them on ten points; they do
-/// not win until their own turn comes round.
 pub fn refresh(s: &mut GameState) {
     for p in 0..N_PLAYERS {
         s.players[p].vps = s.recompute_vps(p);
     }
+    check_owner_won(s);
+}
+
+/// End the game if the turn owner is on ten points, without recomputing
+/// anything.
+///
+/// Only the turn owner can win. Largest army or longest road can transfer to
+/// somebody else in the middle of your turn and put them on ten points; they do
+/// not win until their own turn comes round.
+///
+/// Split out of [`refresh`] because `end_turn` needs exactly this and nothing
+/// else: it changes *who* the owner is, but every cached `vps` is already
+/// current, since every path that moves a victory-point component is one of the
+/// kinds `changes_score` lists. See the dispatch in `rules::apply`.
+#[inline]
+pub fn check_owner_won(s: &mut GameState) {
     let owner = s.owner() as usize;
     if s.players[owner].vps >= WINNING_VPS {
         s.phase = Phase::GameOver;
@@ -44,11 +56,21 @@ pub fn refresh(s: &mut GameState) {
 }
 
 /// The winner, if the game is over.
+///
+/// The turn owner, not a scan for anyone on ten: [`check_owner_won`] is the
+/// only thing that ends a game, and it only ever fires for the owner. A
+/// non-owner can be sitting on ten points while waiting for their turn, and
+/// naming them here would report the wrong winner.
 pub fn winner(s: &GameState) -> Option<u8> {
     if s.phase != Phase::GameOver {
         return None;
     }
-    (0..N_PLAYERS as u8).find(|&p| s.players[p as usize].vps >= WINNING_VPS)
+    let owner = s.owner();
+    debug_assert!(
+        s.players[owner as usize].vps >= WINNING_VPS,
+        "the game ended without the turn owner having won"
+    );
+    Some(owner)
 }
 
 #[cfg(test)]
@@ -130,5 +152,42 @@ mod tests {
         refresh(&mut s);
         assert_eq!(s.phase, Phase::GameOver);
         assert_eq!(winner(&s), Some(1));
+    }
+
+    #[test]
+    fn the_winner_is_the_owner_even_when_someone_else_is_also_on_ten() {
+        let (_b, mut s) = fresh();
+        // Seat 0 is parked on ten, waiting for a turn that has not come round.
+        s.players[0].settlements = 0b1_1111;
+        s.players[0].cities = 0b11 << 20;
+        s.players[0].devs[VICTORY_POINT as usize] = 1;
+        // Seat 2 reaches ten on their own turn, so seat 2 is who won.
+        s.turn = 10;
+        s.players[2].settlements = 0b1_1111 << 30;
+        s.players[2].cities = 0b11 << 40;
+        s.players[2].devs[VICTORY_POINT as usize] = 1;
+        refresh(&mut s);
+
+        assert_eq!(s.players[0].vps, 10);
+        assert_eq!(s.players[2].vps, 10);
+        assert_eq!(s.phase, Phase::GameOver);
+        assert_eq!(
+            winner(&s),
+            Some(2),
+            "a scan from seat 0 would name the wrong winner"
+        );
+    }
+
+    #[test]
+    fn check_owner_won_ends_the_game_without_touching_the_totals() {
+        let (_b, mut s) = fresh();
+        s.turn = 8; // owner is seat 0
+        s.players[0].vps = 10;
+        // Deliberately inconsistent with the components: this must not be
+        // recomputed away, because `end_turn` relies on the cached value.
+        assert_eq!(s.recompute_vps(0), 0);
+        check_owner_won(&mut s);
+        assert_eq!(s.phase, Phase::GameOver);
+        assert_eq!(s.players[0].vps, 10);
     }
 }

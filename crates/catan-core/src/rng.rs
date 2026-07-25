@@ -45,16 +45,30 @@ pub fn below(state: &mut u64, n: u32) -> u32 {
 
 /// Rejection-sampled, exactly uniform. Used by tests that assert uniformity, so
 /// that they measure the die and not the reduction.
+///
+/// `zone` is the largest multiple of `n` that fits in the output range, and the
+/// accepted region is `0..zone`. That it is a multiple of `n` is the whole
+/// property: `r % n` is only exactly uniform when every residue class has the
+/// same number of accepted values. Computed in `u64` so that `n == 1` accepts
+/// the full `2^32` values rather than rejecting `u32::MAX`.
 #[inline]
 pub fn below_unbiased(state: &mut u64, n: u32) -> u32 {
     debug_assert!(n > 0);
-    let zone = u32::MAX - (u32::MAX % n) - (n - 1);
+    let zone = accept_zone(n);
     loop {
-        let r = next_u32(state);
-        if r <= zone {
-            return r % n;
+        let r = next_u32(state) as u64;
+        if r < zone {
+            return (r % n as u64) as u32;
         }
     }
+}
+
+/// The size of [`below_unbiased`]'s accepted region, exposed so the test can
+/// assert the multiple-of-`n` property directly rather than infer it from a
+/// histogram.
+#[inline]
+pub const fn accept_zone(n: u32) -> u64 {
+    ((1u64 << 32) / n as u64) * n as u64
 }
 
 /// Two six-sided dice. Returns the sum, 2..=12.
@@ -122,6 +136,28 @@ mod tests {
                 assert!(below_unbiased(&mut s, n) < n);
             }
         }
+    }
+
+    /// `below_unbiased` is the exactness reference the whole `below` argument
+    /// leans on, so exactness is asserted structurally rather than measured.
+    /// A histogram cannot tell a bias of 2 values in 2^32 from noise.
+    #[test]
+    fn the_unbiased_reduction_is_actually_unbiased() {
+        for n in 1..=256u32 {
+            let zone = accept_zone(n);
+            assert_eq!(
+                zone % n as u64,
+                0,
+                "the accepted region for {n} is not a whole number of residue classes"
+            );
+            assert!(zone > 0 && zone <= 1u64 << 32);
+            // And it discards as little as possible: one more class would not fit.
+            assert!(
+                zone + n as u64 > 1u64 << 32,
+                "zone for {n} is needlessly small"
+            );
+        }
+        assert_eq!(accept_zone(1), 1u64 << 32, "n = 1 must never reject");
     }
 
     /// The reason `below` is allowed to be the biased-but-cheap one: at the
