@@ -21,11 +21,27 @@ use std::cell::Cell;
 
 /// Fixed per-call overhead allowed on top of `2n`.
 ///
-/// Not slack for sloppiness: `Phase::Roll` has exactly one legal action but
-/// still costs a phase dispatch and a knight gate, so a pure `2n` bound is
-/// unsatisfiable. Five cost gates plus dispatch plus the piece-count gates fit
-/// inside sixteen.
-pub const CHECK_SLACK: u64 = 16;
+/// Not slack for sloppiness. A pure `2n` bound is unsatisfiable: `Phase::Roll`
+/// has exactly one legal action but still costs a knight gate. What the bound
+/// is really asserting is that checks are `O(n)` and never `O(action space)`.
+///
+/// The constant is the enumerated worst case, which is `Phase::Main`:
+///
+/// ```text
+///  4  affordability gates (road, settlement, city, development card)
+///  3  piece-supply gates
+///  1  development deck non-empty
+///  5  port trade rates, one per resource held
+///  5  bank availability, one per resource
+///  4  development card playability
+/// ---
+/// 22
+/// ```
+///
+/// Twenty-four leaves a little room without letting an `O(72)` scan hide. The
+/// first full run of this assertion caught exactly that: the bank check had
+/// been inside the trade loop, costing 20 rather than 5.
+pub const CHECK_SLACK: u64 = 24;
 
 #[cfg(debug_assertions)]
 thread_local! {
@@ -68,7 +84,9 @@ pub fn reset() {
     GENERATE_CALLS.with(|c| c.set(0));
 }
 
-#[cfg(test)]
+// The accessors only exist in debug builds, and deliberately so: a release
+// stub returning zero would let a caller silently assert against nothing.
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
 

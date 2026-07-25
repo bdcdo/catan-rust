@@ -3,7 +3,9 @@ use std::process::ExitCode;
 use catan_core::action::ACTION_SPACE;
 use catan_core::board::Board;
 use catan_core::legal::LegalActions;
-use catan_core::state::{GameState, PlayerState};
+use catan_core::policy::RandomPolicy;
+use catan_core::sim;
+use catan_core::state::{GameState, N_PHASES, PlayerState};
 use catan_core::topology::*;
 
 fn main() -> ExitCode {
@@ -17,10 +19,15 @@ fn main() -> ExitCode {
             cmd_size();
             ExitCode::SUCCESS
         }
+        Some("playout") => {
+            cmd_playout(&args[1..]);
+            ExitCode::SUCCESS
+        }
         _ => {
             eprintln!(
                 "usage: catan-cli <command>\n\n\
                  commands:\n  \
+                 playout [--games N] [--seed S]\n  \
                  size                inspect state layout (the M0 gate)\n  \
                  dump topology       print the derived topology tables\n  \
                  dump ports          print port placement"
@@ -87,6 +94,68 @@ fn dump_ports() {
         };
         println!(
             "  port {i}: edge {e:2} corners ({a:2},{b:2}) hex {hexes:?} axial {coords:?}  {name}"
+        );
+    }
+}
+
+const PHASE_NAMES: [&str; N_PHASES] = [
+    "setup_settle",
+    "setup_road",
+    "roll",
+    "discard",
+    "move_robber",
+    "steal",
+    "main",
+    "road_bld_1",
+    "road_bld_2",
+    "yop_1",
+    "yop_2",
+    "monopoly",
+    "game_over",
+];
+
+fn flag_value(args: &[String], name: &str, default: u64) -> u64 {
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
+fn cmd_playout(args: &[String]) {
+    let games = flag_value(args, "--games", 10_000);
+    let seed = flag_value(args, "--seed", 1);
+    let board = Board::standard();
+    let mut policies = RandomPolicy::seats(seed);
+
+    let t0 = std::time::Instant::now();
+    let stats = sim::play_many(seed, games, &board, &mut policies);
+    let secs = t0.elapsed().as_secs_f64();
+
+    println!("games          {:>12}", stats.games);
+    println!("wall           {secs:>12.3} s");
+    println!("games/s        {:>12.1}", stats.games as f64 / secs);
+    println!("decisions/s    {:>12.0}", stats.decisions as f64 / secs);
+    println!("decisions/game {:>12.1}", stats.decisions_per_game());
+    println!("turns/game     {:>12.1}", stats.turns_per_game());
+    println!("stalemates     {:>12}", stats.stalemates);
+    print!("win rate      ");
+    for w in stats.win_rates() {
+        print!("{:>8.1}%", w * 100.0);
+    }
+    println!();
+    println!("\ndecisions by phase:");
+    let total = stats.decisions.max(1) as f64;
+    let mut rows: Vec<(usize, u64)> = stats.phase_decisions.iter().copied().enumerate().collect();
+    rows.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+    for (p, n) in rows {
+        if n == 0 {
+            continue;
+        }
+        println!(
+            "  {:<13} {n:>12}  {:>5.1}%",
+            PHASE_NAMES[p],
+            n as f64 / total * 100.0
         );
     }
 }

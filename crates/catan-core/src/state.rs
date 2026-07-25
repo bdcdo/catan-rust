@@ -144,7 +144,7 @@ impl PlayerState {
 
     #[inline]
     pub fn pay(&mut self, cost: [u8; N_RESOURCES]) {
-        for (have, &owed) in self.hand.iter_mut().zip(cost.iter()) {
+        for (have, owed) in self.hand.iter_mut().zip(cost) {
             debug_assert!(*have >= owed);
             *have -= owed;
         }
@@ -275,6 +275,27 @@ impl GameState {
             | self.players[1].roads
             | self.players[2].roads
             | self.players[3].roads
+    }
+
+    /// The state's generator, reachable only inside the crate.
+    ///
+    /// It has to live in the state so a game replays exactly from its seed, but
+    /// a search policy handed a `&GameState` must have no way to read the next
+    /// roll out of it — that would show up at M4 as inexplicably strong play.
+    #[inline]
+    pub(crate) fn rng_mut(&mut self) -> &mut u64 {
+        &mut self.rng
+    }
+
+    #[inline]
+    pub(crate) fn roll_dice(&mut self) -> u8 {
+        crate::rng::roll_2d6(&mut self.rng)
+    }
+
+    /// Draw a development card, or `None` if the deck is empty.
+    #[inline]
+    pub(crate) fn draw_dev(&mut self) -> Option<u8> {
+        crate::rng::draw_weighted(&mut self.rng, &mut self.dev_deck)
     }
 
     /// Recompute `occupied` and `blocked` from scratch. Used by the property

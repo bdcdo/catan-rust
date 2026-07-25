@@ -17,7 +17,10 @@ pub mod board;
 pub mod cards;
 pub mod counters;
 pub mod legal;
+pub mod policy;
 pub mod rng;
+pub mod rules;
+pub mod sim;
 pub mod state;
 pub mod topology;
 
