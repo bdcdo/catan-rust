@@ -17,8 +17,8 @@ pub const MAX_ACTIONS: u32 = 100_000;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub games: u64,
-    /// States where the policy was actually asked something — a position with
-    /// two or more legal actions.
+    /// Positions a search would have to branch at — see [`is_decision`] for
+    /// what counts and why `Discard` is carved out of the rule.
     ///
     /// This is the denominator for search work, and it is *not* the denominator
     /// for engine work: forced states cost `generate` and `apply` like any
@@ -40,6 +40,14 @@ pub struct Stats {
     /// policy is thrashing maritime trades and the throughput is being spent on
     /// nothing interesting.
     pub phase_decisions: [u64; N_PHASES],
+    /// Actions spent in each phase, forced or chosen.
+    ///
+    /// Paired with `phase_decisions` this is where "how much of this game is
+    /// forced" is read off, per phase. Kept in the engine rather than derived in
+    /// a one-off script because it is the table PERF.md's account of the
+    /// decision model rests on, and a number in a document that nothing can
+    /// regenerate is a number nobody can check.
+    pub phase_actions: [u64; N_PHASES],
 }
 
 impl Stats {
@@ -128,6 +136,7 @@ pub fn play_game<P: Policies>(
         let n = legal::total(&counts);
         debug_assert!(n > 0, "no legal action in {:?}", s.phase);
 
+        stats.phase_actions[s.phase.index()] += 1;
         let k = if is_decision(s.phase, n) {
             stats.phase_decisions[s.phase.index()] += 1;
             decisions += 1;
@@ -194,7 +203,7 @@ mod tests {
         let mut pol = RandomPolicy::seats(1);
         let stats = play_many(1, 40, &board, &mut pol);
         assert_eq!(stats.games, 40);
-        assert_eq!(stats.stalemates, 0, "no game should hit the decision cap");
+        assert_eq!(stats.stalemates, 0, "no game should hit the action cap");
         assert_eq!(
             stats.winners.iter().sum::<u64>(),
             40,
@@ -205,6 +214,20 @@ mod tests {
             "suspiciously short games: {}",
             stats.decisions_per_game()
         );
+    }
+
+    #[test]
+    fn the_phase_histograms_add_up_to_the_totals() {
+        let board = Board::standard();
+        let stats = play_many(1, 40, &board, &mut RandomPolicy::seats(1));
+        assert_eq!(stats.phase_actions.iter().sum::<u64>(), stats.actions);
+        assert_eq!(stats.phase_decisions.iter().sum::<u64>(), stats.decisions);
+        for p in 0..N_PHASES {
+            assert!(
+                stats.phase_decisions[p] <= stats.phase_actions[p],
+                "phase {p} recorded more decisions than actions"
+            );
+        }
     }
 
     #[test]

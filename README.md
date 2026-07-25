@@ -13,21 +13,27 @@ makes any serious experiment impractical.
 **Measure actions/s, never games/s.**
 
 Games/s conflates engine speed with policy strength: strong bots finish in ~86
-turns, random bots in ~334. Swapping the agent changes games/s without changing
-a single line of the engine. `actions/game` is the hidden variable — a rules bug
-that lengthens games looks exactly like a performance regression, and the two
-get diagnosed very differently. Every playout reports both.
+turns, Catanatron's random bots in ~334. Swapping the agent changes games/s
+without changing a single line of the engine. `actions/game` is the hidden
+variable — a rules bug that lengthens games looks exactly like a performance
+regression, and the two get diagnosed very differently. Every playout reports
+both.
 
 **Actions and decisions are different numbers**, and a playout reports both. An
-action is anything the engine applies; a decision is a position where the policy
-was actually asked something. 60% of positions are forced — rolling is 93%
-forced and half of all `Main` positions offer nothing but `end_turn` — so
-`actions/game` is 970.0 against `decisions/game` 388.6. Engine work tracks
-actions; search work tracks decisions. Hang a rules-bug check on `actions/game`:
-`decisions/game` moves when the model changes what counts as a choice, without a
-rule having moved at all.
+action is anything the engine applies; a decision is a position a search would
+have to branch at. 60% of positions are forced — rolling is 93% forced and half
+of all `Main` positions offer nothing but `end_turn` — so `actions/game` is
+960.7 against `decisions/game` 384.5. Engine work tracks actions; search work
+tracks decisions. Hang a rules-bug check on `actions/game`: `decisions/game`
+moves when the model changes what counts as a choice, without a rule having
+moved at all.
 
-### Legality checks per decision
+`Discard` is the one carve-out: it always has exactly one legal action, and is
+still counted as a decision, because which cards go is decided inside `apply`
+and M3 has to turn that into a real choice. Counting it as forced would hide
+that.
+
+### Legality checks per generated position
 
 The second metric, and the one that catches the failure mode that sank the one
 prior Rust port we measured: it performed 362 legality checks to produce 4.3
@@ -51,18 +57,20 @@ costs a knight gate. The constant is the enumerated worst case — 22 gates in
 
 It earns its keep. The first full run of this assertion found the bank
 availability check sitting inside the maritime trade loop, costing 20 checks
-per decision where 5 would do.
+per generated position where 5 would do.
 
 ## Where it landed
 
-M0 through M2 are done. One core, Intel Xeon at 2.80 GHz:
+M0 through M2 are done. One core, Intel Xeon at 2.10 GHz, 20 000 games at
+seed 1 (`catan-cli playout --games 20000 --seed 1`):
 
 | | measured | gate | Catanatron |
 |---|---:|---:|---:|
 | `size_of::<GameState>()` | **304 B** | <= 320 B | 58 µs to copy |
-| random games/s | **9350** | >= 2000 | 26.2 |
-| actions/s | **9.35 M** | — | — |
-| turns/game | 315.7 | — | ~334 |
+| random games/s | **13 012** | >= 2000 | 26.2 |
+| actions/s | **12.50 M** | — | — |
+| decisions/s | **5.00 M** | — | — |
+| turns/game | 313.3 | — | ~334 |
 
 `turns/game` is the number that survives every change to the decision model,
 which is why the Catanatron comparison hangs on it rather than on `actions/game`
@@ -109,7 +117,7 @@ Recorded here so nobody adds them later without redesigning `LegalActions`:
   maritime-only too.
 - **Undo / unmake-move.**
 - **A scalar `step()` across the PyO3 boundary.** A Python↔Rust traversal costs
-  hundreds of ns; at ~0.2 µs per decision that destroys the entire gain. The
+  hundreds of ns; at ~0.08 µs per action that destroys the entire gain. The
   boundary is thick or it is pointless.
 - **AlphaZero / neural networks.**
 

@@ -55,9 +55,11 @@ fn has_piece(n: u32) -> bool {
 
 /// Every legal action in the current position.
 ///
-/// Called exactly once per decision. If it were ever called twice — once to
-/// count and once to select — then decisions/s would silently become a lie,
-/// which is why the debug build counts calls as well as checks.
+/// Called exactly once per *action*, forced positions included — there is no
+/// way to discover a position is forced without generating it. If it were ever
+/// called twice — once to count and once to select — then actions/s would
+/// silently become a lie, which is why the debug build counts calls as well as
+/// checks.
 ///
 /// Note the absent `&Board`: generation never needs it. Every board-dependent
 /// fact legality depends on is already cached in the state — port access as a

@@ -130,18 +130,38 @@ fn cmd_playout(args: &[String]) {
         print!("{:>8.1}%", w * 100.0);
     }
     println!();
-    println!("\ndecisions by phase:");
-    let total = stats.decisions.max(1) as f64;
-    let mut rows: Vec<(usize, u64)> = stats.phase_decisions.iter().copied().enumerate().collect();
-    rows.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
-    for (p, n) in rows {
-        if n == 0 {
+    // Both denominators, side by side: the share columns answer different
+    // questions ("where does the engine spend its actions" against "where would
+    // a search branch"), and `forced` is the gap between them.
+    println!("\nby phase:");
+    println!(
+        "  {:<13} {:>12} {:>7} {:>12} {:>7} {:>8}",
+        "", "actions", "share", "decisions", "share", "forced"
+    );
+    let acts = stats.actions.max(1) as f64;
+    let decs = stats.decisions.max(1) as f64;
+    let mut rows: Vec<usize> = (0..stats.phase_actions.len()).collect();
+    rows.sort_by_key(|&p| std::cmp::Reverse(stats.phase_actions[p]));
+    for p in rows {
+        let (a, d) = (stats.phase_actions[p], stats.phase_decisions[p]);
+        if a == 0 {
             continue;
         }
         println!(
-            "  {:<13} {n:>12}  {:>5.1}%",
+            "  {:<13} {a:>12} {:>6.1}% {d:>12} {:>6.1}% {:>7.1}%",
             PHASE_NAMES[p],
-            n as f64 / total * 100.0
+            a as f64 / acts * 100.0,
+            d as f64 / decs * 100.0,
+            (a - d) as f64 / a as f64 * 100.0,
         );
     }
+    println!(
+        "  {:<13} {:>12} {:>6.1}% {:>12} {:>6.1}% {:>7.1}%",
+        "all",
+        stats.actions,
+        100.0,
+        stats.decisions,
+        100.0,
+        (stats.actions - stats.decisions) as f64 / acts * 100.0,
+    );
 }

@@ -1,54 +1,89 @@
 # Measured performance
 
-Everything down to [after the review pass](#after-the-review-pass) is from one
-core of an Intel Xeon at 2.80 GHz (avx2 + bmi2), `rustc 1.94.1`,
-`--profile bench` (fat LTO, one codegen unit). Reproduce with:
+All of it is one core, `rustc 1.94.1`, `--profile bench` (fat LTO, one codegen
+unit). Reproduce with:
 
 ```sh
+cargo run -p catan-cli --release -- playout --games 20000 --seed 1
 cargo test --profile bench --test throughput_gate -- --ignored --nocapture
 cargo bench -p catan-core
 ```
 
-Benchmark numbers are only comparable within a single runner class. **The
-sections below are two separate measurement sessions on two different
-machines**, and their absolute numbers must not be compared across the divide.
-Each session is internally interleaved, so the before/after *within* a section
-is real.
+Benchmark numbers are only comparable within a single runner class, and this
+file holds **three separate measurement sessions on two different machines**.
+Their absolute numbers must not be compared across the divide. Each session is
+internally interleaved, so the before/after *within* a section is real.
 
-Two columns appear through the first half: **M2** is the state at the M2 gate,
-**now** is after the review pass that gated the victory-point refresh and
-narrowed the production payout. The second half, [after the review
-pass](#after-the-review-pass), was measured later on a 2.10 GHz Xeon.
+| section | machine | what it is |
+|---|---|---|
+| [where it stands today](#where-it-stands-today) | Xeon 2.10 GHz | this commit |
+| [M2 gate](#m2-gate) through [`pdep`](#pdep-and-why-target-cpunative-is-banned) | Xeon 2.80 GHz (avx2 + bmi2) | **M2**, the state at the gate, against **after review**, the pass that gated the victory-point refresh and narrowed the production payout |
+| [after the review pass](#after-the-review-pass) onward | Xeon 2.10 GHz | the end-of-turn refresh, and everything since |
 
-Every build described here plays **byte-identical games** — same
-`decisions/game`, same `turns/game`, same per-seat win rates, same phase
-histogram over 20 000 games. None of the changes alter a rule.
+The two historical sessions predate the split of `decisions` into `actions`
+(every applied action, the engine-work denominator) and `decisions` (positions a
+search would branch at). What they measured is `actions`, and their tables say
+so; only [where it stands today](#where-it-stands-today) reports both.
 
-## M2 gate
+Most builds described here play **byte-identical games** — same `actions/game`,
+same `turns/game`, same per-seat win rates. Exactly two do not, and both say so
+where they appear: not consulting the policy in a forced position shortens the
+policy's random stream, and the double-discard fix is a rules change. Outside
+those two, a performance change that moves `actions/game` has moved a rule and
+is a bug.
 
-| | M2 | now | target | Catanatron (Python) |
-|---|---:|---:|---:|---:|
-| random games/s | 8309 | **9350** | 2000 | 26.2 |
-| decisions/s | 8.02 M | **9.35 M** | — | — |
-| decisions/game | 965.8 | 965.8 | — | — |
-| turns/game | 315.7 | 315.7 | — | ~334 |
+## Where it stands today
 
-Throughput is the mean of five interleaved 50 000-game runs of each build;
-every round favoured `now`, with no overlap between the two ranges
-(8.04–8.40 M against 9.00–9.64 M). That is **+15%**.
+Measured at this commit, on one core of an Intel Xeon at 2.10 GHz — the second
+of the two machines below. Reproduce with `catan-cli playout --games 20000
+--seed 1`.
+
+| | measured | target | Catanatron (Python) |
+|---|---:|---:|---:|
+| random games/s | **13 012** | 2000 | 26.2 |
+| actions/s | **12.50 M** | — | — |
+| decisions/s | **5.00 M** | — | — |
+| actions/game | 960.7 | — | — |
+| decisions/game | 384.5 | — | — |
+| turns/game | 313.3 | — | ~334 |
 
 `turns/game` is the sanity check, not a performance figure: it lands close to
 Catanatron's published number for random agents, which is weak but real evidence
-that the rules agree. `decisions/game` is the hidden variable behind games/s —
-a rules bug that lengthens games looks exactly like a performance regression,
-and the two want different diagnoses. Read it first when the gate fails. It is
-also the guard on this table: a speedup that moves it has changed a rule.
+that the rules agree. It is also the one figure that survives changes to the
+decision model, because it is counted from `s.turn`.
+
+`actions/game` is the hidden variable behind games/s — a rules bug that
+lengthens games looks exactly like a performance regression, and the two want
+different diagnoses. Read it first when the gate fails, and read `actions`
+rather than `decisions`: eliding forced positions moves `decisions/game` without
+a rule having moved, which is why the gate's rules-bug band is on actions.
+
+## M2 gate
+
+Historical, from the first session (2.80 GHz box). **M2** is the state at the M2
+gate, **after review** is the pass that gated the victory-point refresh and
+narrowed the production payout. Both predate the actions/decisions split, so
+what they called `decisions` is what is now called `actions`.
+
+| | M2 | after review | target | Catanatron (Python) |
+|---|---:|---:|---:|---:|
+| random games/s | 8309 | **9350** | 2000 | 26.2 |
+| actions/s | 8.02 M | **9.03 M** | — | — |
+| actions/game | 965.8 | 965.8 | — | — |
+| turns/game | 315.7 | 315.7 | — | ~334 |
+
+Throughput is the mean of five interleaved 50 000-game runs of each build; every
+round favoured the later build, with no overlap between the two ranges. That is
+**+12.5%** on games/s. The actions/s row is `games/s × actions/game`, derived
+rather than separately measured — which is why it must not be quoted as an
+independent confirmation.
 
 ## Where the time goes
 
-`generate` (ns per call, one call per decision):
+`generate` (ns per call, one call per **action** — a forced position still has
+to be generated to be discovered as forced):
 
-| position | M2 | now |
+| position | M2 | after review |
 |---|---:|---:|
 | setup settlement | 9.2 | 8.9 |
 | setup road | 9.8 | 9.6 |
@@ -73,7 +108,7 @@ rule the rest of the file already followed.
 `apply` (ns, by action kind). These are measured through two `black_box` calls,
 so each carries roughly a `GameState` copy of fixed overhead:
 
-| kind | M2 | now | | kind | M2 | now |
+| kind | M2 | after review | | kind | M2 | after review |
 |---|---:|---:|---|---|---:|---:|
 | road | 62.7 | 62.6 | | discard | 76.1 | **58.6** |
 | roll | 61.2 | **41.8** | | buy_dev | 43.3 | 44.3 |
@@ -92,21 +127,23 @@ there. Rolling, trading,
 discarding, moving the robber, stealing, monopoly and year of plenty move
 resources and phases around and cannot touch a single point.
 
-That is worth the branch because of how the decisions are actually spread:
+That is worth the branch because of how the **actions** are actually spread —
+every `apply` pays the refresh, forced or not, so actions and not decisions is
+the denominator that decides whether the branch is worth having:
 
-| phase | share of decisions |
+| phase | share of actions |
 |---|---:|
-| main | 52.4% |
-| roll | 32.7% |
+| main | 52.1% |
+| roll | 33.0% |
 | move robber | 6.5% |
 | steal | 3.8% |
-| discard | 2.2% |
-| setup | 1.6% |
+| discard | 2.1% |
+| setup | 1.7% |
 | dev-card phases | 0.8% |
 
 Roll alone is a third of every game, and roll is one of the kinds that cannot
 score. The safety net is that the property suite re-derives every player's total
-at every decision of every game, so a missing entry in that list fails loudly
+at every action of every game, so a missing entry in that list fails loudly
 rather than producing a subtly wrong game.
 
 `road` did not move, and that is expected: it triggers the longest-road
@@ -114,7 +151,7 @@ recompute, which dominates everything else in it.
 
 Other primitives:
 
-| | M2 | now |
+| | M2 | after review |
 |---|---:|---:|
 | `GameState` copy (304 B) | 22.8 | 21.9 |
 | `fingerprint` | 30.9 | 30.7 |
@@ -176,9 +213,9 @@ A later session on a **different runner** — one core of an Intel Xeon at
 2.10 GHz — so nothing in this section is comparable to the numbers above. It is
 internally interleaved and self-consistent.
 
-The build it compares against is the merge of the review pass, i.e. the `now`
-column above. Games stay byte-identical: `decisions/game` 965.8 and `turns/game`
-315.7 are unchanged, which is the guard that no rule moved.
+The build it compares against is the merge of the review pass, i.e. the
+`after review` column above. Games stay byte-identical: `actions/game` 965.8 and
+`turns/game` 315.7 are unchanged, which is the guard that no rule moved.
 
 | | before | after |
 |---|---:|---:|
@@ -201,10 +238,9 @@ longest road from a road built or a network cut — is one of the kinds
 no-op, and a one-byte comparison replaces it.
 
 It is worth 12.6 ns, and `end_turn` is about a third of every game — 316 turns
-against 970 decisions — so it is roughly four of the five nanoseconds per
-decision this pass saves. The rest is `LegalActions::count` and
-`LegalActions::select` no longer doing the same six popcounts twice on every
-decision.
+against 970 actions — so it is roughly four of the five nanoseconds per action
+this pass saves. The rest is `LegalActions::count` and `LegalActions::select` no
+longer doing the same six popcounts twice on every action.
 
 ### Measured and rejected
 
@@ -222,7 +258,7 @@ coupling to pay for a non-effect.
 
 **Narrowing the longest-road DFS.** `apply/road` at 59.7 ns is the most
 expensive kind by a wide margin, which makes the DFS look like the target. It
-is not: a game builds at most 60 roads and 20 settlements against 970 decisions,
+is not: a game builds at most 60 roads and 20 settlements against 970 actions,
 so the whole recompute is on the order of 2% of total time. The microbenchmark
 is measuring a rare event. If it ever does matter, the cut is that a player's
 longest road is monotone between cuts, so on building edge `e` the new length is
@@ -251,24 +287,60 @@ Two things it did buy. The Catanatron comparison was never at risk: `turns/game`
 is counted from `s.turn`, not from decisions, so 315.7 against their ~334 stands
 either way. And the split revealed what was previously invisible:
 
-| phase | actions | of which forced |
-|---|---:|---:|
-| roll | 6 399 132 | **93.2%** |
-| main | 10 107 760 | **49.8%** |
-| steal | 738 529 | 84.2% |
-| road building | 62 206 | 6.5% |
-| move robber, year of plenty, monopoly, setup | — | 0% |
+Over 20 000 games at seed 1, from `catan-cli playout`, which prints this table
+directly — a number in a document that nothing can regenerate is a number nobody
+can check:
 
-**60% of the positions in this engine are forced** — `decisions/game` 970.0
-against `actions/game` 970.0 → 388.6. Half of all `Main` positions offer nothing
-but `end_turn`, which nobody had measured. At M4 each of those 581 positions per
+| phase | actions | share | decisions | of which forced |
+|---|---:|---:|---:|---:|
+| main | 10 016 119 | 52.1% | 5 025 365 | **49.8%** |
+| roll | 6 340 930 | 33.0% | 428 611 | **93.2%** |
+| move robber | 1 244 841 | 6.5% | 1 244 841 | 0% |
+| steal | 730 797 | 3.8% | 113 932 | 84.4% |
+| discard | 403 437 | 2.1% | 403 437 | 0% |
+| setup | 320 000 | 1.7% | 320 000 | 0% |
+| dev-card phases | 158 483 | 0.8% | 154 621 | 2.4% |
+| **all** | **19 214 607** | 100% | **7 690 807** | **60.0%** |
+
+**60% of the positions in this engine are forced**: `actions/game` 960.7 against
+`decisions/game` 384.5. Half of all `Main` positions offer nothing but
+`end_turn`, which nobody had measured. At M4 each of those ~576 positions per
 game is a search node that need not exist: an allocation, a 304-byte copy, and a
 selection and backprop traversal. That is where it pays, and a playout has no
 node to save.
 
+`Discard` shows 0% forced despite always having exactly one legal action. That
+is the deliberate carve-out in `sim::is_decision`: which cards go is decided
+inside `apply`, and counting the position as forced would hide that M3 has to
+turn it into a real choice.
+
 The lesson for the next candidate: a change that removes *decisions* is a
 modelling change until a measurement says otherwise. Only a change that removes
 `generate` or `apply` calls can remove time.
+
+### The double discard: the one change here that moved a rule
+
+`choose_discard` takes `floor(n / 2)`, so a hand of fifteen keeps eight — still
+over the seven-card limit — and the scan that picked the next discarder started
+from the turn owner, so it picked that player again. Eleven of fifteen cards
+went where the rules send seven.
+
+It is in this file because it moved the numbers, and this file is where claims
+about the numbers not moving live. Over 20 000 games at seed 1:
+
+| | before | after |
+|---|---:|---:|
+| `discard` actions | 419 166 | 403 437 |
+| `actions/game` | 970.0 | 960.7 |
+| `decisions/game` | 388.6 | 384.5 |
+| `turns/game` | 316.1 | 313.3 |
+| win rate by seat | 25.1 / 24.5 / 25.5 / 24.9 | 24.7 / 25.2 / 25.1 / 25.0 |
+
+The games diverge completely at the first sevens, so these are compound
+differences and not a count of double discards — 15 729 fewer `discard` actions
+is not 15 729 double discards avoided. What the aggregate does establish is that
+the case was common, not a corner: fixing it moves every headline figure well
+past run-to-run noise. Throughput is unchanged.
 
 Two other levers are untouched and worth naming: profile-guided optimisation,
 which is the usual next ~10% on a workload this branchy, and running games
