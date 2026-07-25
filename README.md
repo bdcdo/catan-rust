@@ -10,13 +10,22 @@ makes any serious experiment impractical.
 
 ## The metric
 
-**Measure decisions/s, never games/s.**
+**Measure actions/s, never games/s.**
 
 Games/s conflates engine speed with policy strength: strong bots finish in ~86
 turns, random bots in ~334. Swapping the agent changes games/s without changing
-a single line of the engine. `decisions/game` is the hidden variable — a rules
-bug that lengthens games looks exactly like a performance regression, and the
-two get diagnosed very differently. Every playout reports both.
+a single line of the engine. `actions/game` is the hidden variable — a rules bug
+that lengthens games looks exactly like a performance regression, and the two
+get diagnosed very differently. Every playout reports both.
+
+**Actions and decisions are different numbers**, and a playout reports both. An
+action is anything the engine applies; a decision is a position where the policy
+was actually asked something. 60% of positions are forced — rolling is 93%
+forced and half of all `Main` positions offer nothing but `end_turn` — so
+`actions/game` is 970.0 against `decisions/game` 388.6. Engine work tracks
+actions; search work tracks decisions. Hang a rules-bug check on `actions/game`:
+`decisions/game` moves when the model changes what counts as a choice, without a
+rule having moved at all.
 
 ### Legality checks per decision
 
@@ -52,8 +61,12 @@ M0 through M2 are done. One core, Intel Xeon at 2.80 GHz:
 |---|---:|---:|---:|
 | `size_of::<GameState>()` | **304 B** | <= 320 B | 58 µs to copy |
 | random games/s | **9350** | >= 2000 | 26.2 |
-| decisions/s | **9.35 M** | — | — |
+| actions/s | **9.35 M** | — | — |
 | turns/game | 315.7 | — | ~334 |
+
+`turns/game` is the number that survives every change to the decision model,
+which is why the Catanatron comparison hangs on it rather than on `actions/game`
+or `decisions/game`.
 
 `turns/game` matching Catanatron's published figure for random agents is weak
 but real evidence that the rules agree; the differential replay at M3 is what

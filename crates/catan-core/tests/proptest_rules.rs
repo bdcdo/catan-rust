@@ -16,7 +16,7 @@ use catan_core::board::{Board, N_PORT_KINDS};
 use catan_core::cards::*;
 use catan_core::legal::LegalActions;
 use catan_core::rules;
-use catan_core::sim::MAX_DECISIONS;
+use catan_core::sim::MAX_ACTIONS;
 use catan_core::state::{GameState, N_PLAYERS, NO_HOLDER, Phase, PlayerState, flags, turn_owner};
 use catan_core::topology::*;
 use proptest::prelude::*;
@@ -142,10 +142,19 @@ fn reference_legal_actions(s: &GameState, board: &Board) -> BTreeSet<Action> {
 
         Phase::Roll => {
             add(K_ROLL, 0);
-            if s.turn_flags & flags::DEV_PLAYED == 0
-                && me.devs[KNIGHT as usize] > s.bought_this_turn[KNIGHT as usize]
-            {
-                add(K_PLAY_KNIGHT, 0);
+            // Derived here the long way round rather than by calling the same
+            // helper the engine uses — that is the whole point of this filter.
+            if s.turn_flags & flags::DEV_PLAYED == 0 {
+                for (kind, action) in [
+                    (KNIGHT, K_PLAY_KNIGHT),
+                    (ROAD_BUILDING, K_PLAY_ROAD_BUILDING),
+                    (YEAR_OF_PLENTY, K_PLAY_YEAR_OF_PLENTY),
+                    (MONOPOLY, K_PLAY_MONOPOLY),
+                ] {
+                    if me.devs[kind as usize] > s.bought_this_turn[kind as usize] {
+                        add(action, 0);
+                    }
+                }
             }
         }
 
@@ -284,7 +293,7 @@ where
     let mut s = GameState::new(seed, board);
     let mut i = 0usize;
     let mut decisions = 0u32;
-    while s.phase != Phase::GameOver && decisions < MAX_DECISIONS {
+    while s.phase != Phase::GameOver && decisions < MAX_ACTIONS {
         let la = rules::generate(&s);
         let n = la.count();
         assert!(n > 0, "no legal action in {:?}", s.phase);
@@ -466,7 +475,7 @@ proptest! {
         let (end, decisions) = drive(seed, &choices, &board, |_, la| {
             assert!(la.count() > 0);
         });
-        prop_assert!(decisions < MAX_DECISIONS, "game did not finish in {decisions} decisions");
+        prop_assert!(decisions < MAX_ACTIONS, "game did not finish in {decisions} actions");
         prop_assert_eq!(end.phase, Phase::GameOver);
         prop_assert!(rules::victory::winner(&end).is_some());
         prop_assert_eq!(rules::generate(&end).count(), 0, "a finished game offers no actions");

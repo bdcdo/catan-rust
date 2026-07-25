@@ -50,25 +50,31 @@ fn m2_throughput_gate() {
     println!("--- M2 throughput gate ---");
     println!("games/s          {games_per_sec:>12.1}  (gate {gate:.0})");
     println!("decisions/s      {decisions_per_sec:>12.0}");
+    println!("actions/s        {:>12.0}", stats.actions as f64 / secs);
     println!("decisions/game   {:>12.1}", stats.decisions_per_game());
+    println!("actions/game     {:>12.1}", stats.actions_per_game());
     println!("turns/game       {:>12.1}", stats.turns_per_game());
     println!("stalemates       {:>12}", stats.stalemates);
 
-    assert_eq!(stats.stalemates, 0, "a game hit the decision cap");
+    assert_eq!(stats.stalemates, 0, "a game hit the action cap");
 
-    // decisions/game is the hidden variable behind games/s. A rules bug that
+    // actions/game is the hidden variable behind games/s. A rules bug that
     // lengthens games looks exactly like a performance regression, and the two
     // want completely different diagnoses -- so check it before blaming speed.
-    let dpg = stats.decisions_per_game();
+    //
+    // Actions, not decisions: eliding forced states moves decisions/game
+    // without a single rule changing, so it is the wrong thing to hang a
+    // rules-bug detector on.
+    let apg = stats.actions_per_game();
     assert!(
-        (300.0..3000.0).contains(&dpg),
-        "decisions/game is {dpg:.0}, which points at a rules bug rather than a \
+        (300.0..3000.0).contains(&apg),
+        "actions/game is {apg:.0}, which points at a rules bug rather than a \
          performance problem -- diagnose game length first"
     );
 
     assert!(
         games_per_sec >= gate,
         "M2 gate failed: {games_per_sec:.0} games/s against a floor of {gate:.0}. \
-         Check decisions/game ({dpg:.0}) before reaching for a profiler."
+         Check actions/game ({apg:.0}) before reaching for a profiler."
     );
 }
