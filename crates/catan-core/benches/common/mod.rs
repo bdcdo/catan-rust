@@ -37,7 +37,11 @@ impl Corpus {
         let mut want_turns = vec![8u16, 20, 40, 70, 140];
 
         let mut s = GameState::new(seed, &board);
-        while s.phase != Phase::GameOver {
+        // The same bound `sim::play_game` uses. Without it a rules bug that
+        // stalls a game hangs `cargo bench` with no output until the CI job
+        // times out, which is a far worse way to find out.
+        let mut actions = 0u32;
+        while s.phase != Phase::GameOver && actions < catan_core::sim::MAX_ACTIONS {
             let la = rules::generate(&s);
             let n = la.count();
 
@@ -65,6 +69,7 @@ impl Corpus {
 
             let k = policies.choose(s.current, &s, &board, &la, n);
             rules::apply(&mut s, &board, la.select(k));
+            actions += 1;
         }
 
         Corpus {
