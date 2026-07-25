@@ -229,18 +229,46 @@ longest road is monotone between cuts, so on building edge `e` the new length is
 `max(old, longest path through e)` — a DFS from the two ends of `e` rather than
 from every vertex in `road_ends`.
 
-### The largest win still on the table
+### Eliding forced positions: measured at zero
 
-`Phase::Roll` is 32.7% of all decisions and almost always offers exactly one
-action. Folding a forced roll into the preceding `apply` would remove close to
-30% of all decisions and would be worth far more than everything above put
-together.
+An earlier draft of this file claimed that auto-rolling — not treating a forced
+`Phase::Roll` as a decision — would remove ~30% of all decisions and be "worth
+far more than everything above put together". **That was wrong, and the mistake
+is worth keeping written down**: it confused the share of *decisions* with the
+share of *time*.
 
-It is deliberately not done. It changes `decisions/game`, which invalidates the
-comparison against Catanatron's ~334 turns, and it changes the decision model
-that the M3 differential replay and the M4 search have to mirror. That is a
-design decision about what a decision *is*, not a micro-optimisation, and it
-belongs to whoever specifies the M3 adapter.
+It has since been implemented and measured. Six interleaved 50 000-game rounds
+of the build before and after are statistically indistinguishable — 11 124
+against 11 033 games/s, ranges fully overlapping. **Zero.**
+
+The reason is structural. There is no way to know a position is forced without
+generating it, and once `generate` has run, `counts`, `select_with` and `apply`
+all still run too. The only work that disappears is a policy call that returns 0
+and two counter increments. Elided positions are the *cheapest* in the game, and
+the expensive half of each one survives.
+
+Two things it did buy. The Catanatron comparison was never at risk: `turns/game`
+is counted from `s.turn`, not from decisions, so 315.7 against their ~334 stands
+either way. And the split revealed what was previously invisible:
+
+| phase | actions | of which forced |
+|---|---:|---:|
+| roll | 6 399 132 | **93.2%** |
+| main | 10 107 760 | **49.8%** |
+| steal | 738 529 | 84.2% |
+| road building | 62 206 | 6.5% |
+| move robber, year of plenty, monopoly, setup | — | 0% |
+
+**60% of the positions in this engine are forced** — `decisions/game` 970.0
+against `actions/game` 970.0 → 388.6. Half of all `Main` positions offer nothing
+but `end_turn`, which nobody had measured. At M4 each of those 581 positions per
+game is a search node that need not exist: an allocation, a 304-byte copy, and a
+selection and backprop traversal. That is where it pays, and a playout has no
+node to save.
+
+The lesson for the next candidate: a change that removes *decisions* is a
+modelling change until a measurement says otherwise. Only a change that removes
+`generate` or `apply` calls can remove time.
 
 Two other levers are untouched and worth naming: profile-guided optimisation,
 which is the usual next ~10% on a workload this branchy, and running games
