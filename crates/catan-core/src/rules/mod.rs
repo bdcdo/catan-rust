@@ -346,7 +346,10 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
                 *held -= give;
                 *stock += give;
             }
-            match robber::next_discarder(s) {
+            // After `p`, not from the owner: `p` may still be over the limit
+            // having discarded exactly what the rules ask for, and asking again
+            // would take half of the remainder a second time.
+            match robber::next_discarder_after(s, p as u8) {
                 Some(q) => s.current = q,
                 None => {
                     s.phase = Phase::MoveRobber;

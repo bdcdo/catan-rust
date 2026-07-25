@@ -316,6 +316,52 @@ fn g4_discarding_cycles_through_every_over_full_hand() {
 }
 
 #[test]
+fn g27_a_hand_of_fifteen_discards_seven_once_and_is_not_asked_again() {
+    // The rule is floor(n / 2), taken once. Fifteen cards therefore leave
+    // eight, legitimately still over the limit. Asking again — which is what a
+    // scan anchored on the turn owner does — would take four more and leave
+    // four, giving up eleven of fifteen.
+    let (b, mut s) = fresh();
+    s.turn = 8;
+    s.current = 0;
+    s.players[0].hand = [3, 3, 3, 3, 3];
+    s.players[2].hand = [0, 0, 9, 0, 0];
+    for r in 0..N_RESOURCES {
+        s.bank[r] -= s.players.iter().map(|p| p.hand[r]).sum::<u8>();
+    }
+    s.phase = Phase::Discard;
+    s.current = catan_core::rules::robber::next_discarder(&s).unwrap();
+    assert_eq!(s.current, 0);
+
+    rules::apply(&mut s, &b, Action::new(K_DISCARD, 0));
+    assert_eq!(
+        s.players[0].hand_size(),
+        8,
+        "fifteen cards means discarding seven, and keeping eight is legal"
+    );
+    assert_eq!(
+        s.current, 2,
+        "the phase moves on to seat 2 rather than re-selecting seat 0"
+    );
+    assert_eq!(s.phase, Phase::Discard);
+
+    rules::apply(&mut s, &b, Action::new(K_DISCARD, 0));
+    assert_eq!(s.players[2].hand_size(), 5);
+    assert_eq!(
+        s.phase,
+        Phase::MoveRobber,
+        "seat 0 is still over the limit, and that does not reopen the phase"
+    );
+    assert_eq!(s.current, 0);
+    assert!(catan_core::rules::robber::owes_discard(&s, 0));
+
+    for r in 0..N_RESOURCES {
+        let held: u32 = s.players.iter().map(|p| p.hand[r] as u32).sum();
+        assert_eq!(held + s.bank[r] as u32, 19, "resource {r}");
+    }
+}
+
+#[test]
 fn the_robber_must_move_and_a_cardless_victim_is_never_offered() {
     let (b, mut s) = fresh();
     s.turn = 8;

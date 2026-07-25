@@ -404,7 +404,16 @@ fn check_invariants(s: &GameState, board: &Board) {
         }
     }
     if s.largest_army != NO_HOLDER {
-        assert!(s.players[s.largest_army as usize].knights >= MIN_LARGEST_ARMY);
+        let best = s.players[s.largest_army as usize].knights;
+        assert!(best >= MIN_LARGEST_ARMY, "holder with only {best} knights");
+        // The same maximality the longest-road block above asserts. Without it
+        // an award to a non-maximum player is invisible to the whole suite.
+        for p in 0..N_PLAYERS {
+            assert!(
+                s.players[p].knights <= best,
+                "largest army holder is not the maximum"
+            );
+        }
     }
 
     // P7: victory points agree with their components.
