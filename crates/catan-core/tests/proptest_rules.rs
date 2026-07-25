@@ -413,8 +413,15 @@ fn check_invariants(s: &GameState, board: &Board) {
     }
 }
 
+/// The action-choice tape each property test plays back.
+///
+/// `drive` cycles it (`choices[i % len]`), so a short tape means a *periodic*
+/// game: at 63 entries a 970-decision game replays the same cycle fifteen
+/// times. 256 keeps proptest's shrinking useful while making the repeat rare
+/// enough that it is not the thing bounding coverage — the per-case board and
+/// state seeds are.
 fn choices_strategy() -> impl Strategy<Value = Vec<u16>> {
-    prop::collection::vec(any::<u16>(), 1..64)
+    prop::collection::vec(any::<u16>(), 1..256)
 }
 
 // ---------------------------------------------------------------------------
@@ -425,8 +432,8 @@ proptest! {
     /// P1. The single most valuable test here: it is what makes
     /// "generate, never filter" safe to rely on.
     #[test]
-    fn generate_equals_filter(seed in any::<u64>(), choices in choices_strategy()) {
-        let board = Board::standard();
+    fn generate_equals_filter(seed in any::<u64>(), board_seed in any::<u64>(), choices in choices_strategy()) {
+        let board = Board::shuffled(board_seed);
         let mut checked = 0u32;
         drive(seed, &choices, &board, |s, la| {
             let fast: BTreeSet<Action> = la.to_vec().into_iter().collect();
@@ -446,16 +453,16 @@ proptest! {
 
     /// P2 through P7, at every decision of every game.
     #[test]
-    fn invariants_hold_throughout(seed in any::<u64>(), choices in choices_strategy()) {
-        let board = Board::standard();
+    fn invariants_hold_throughout(seed in any::<u64>(), board_seed in any::<u64>(), choices in choices_strategy()) {
+        let board = Board::shuffled(board_seed);
         let (end, _) = drive(seed, &choices, &board, |s, _| check_invariants(s, &board));
         check_invariants(&end, &board);
     }
 
     /// P9 and P10: games terminate, and no reachable state is a dead end.
     #[test]
-    fn games_terminate_without_deadlock(seed in any::<u64>(), choices in choices_strategy()) {
-        let board = Board::standard();
+    fn games_terminate_without_deadlock(seed in any::<u64>(), board_seed in any::<u64>(), choices in choices_strategy()) {
+        let board = Board::shuffled(board_seed);
         let (end, decisions) = drive(seed, &choices, &board, |_, la| {
             assert!(la.count() > 0);
         });
@@ -467,8 +474,8 @@ proptest! {
 
     /// P13: every generated action is a kind the phase actually admits.
     #[test]
-    fn generated_kinds_match_the_phase(seed in any::<u64>(), choices in choices_strategy()) {
-        let board = Board::standard();
+    fn generated_kinds_match_the_phase(seed in any::<u64>(), board_seed in any::<u64>(), choices in choices_strategy()) {
+        let board = Board::shuffled(board_seed);
         drive(seed, &choices, &board, |s, la| {
             let allowed = PHASE_KINDS[s.phase.index()];
             for a in la.to_vec() {
@@ -483,8 +490,8 @@ proptest! {
 
     /// P8: same seed and same choices give the same game, every time.
     #[test]
-    fn replay_is_deterministic(seed in any::<u64>(), choices in choices_strategy()) {
-        let board = Board::standard();
+    fn replay_is_deterministic(seed in any::<u64>(), board_seed in any::<u64>(), choices in choices_strategy()) {
+        let board = Board::shuffled(board_seed);
         let (a, da) = drive(seed, &choices, &board, |_, _| {});
         let (b, db) = drive(seed, &choices, &board, |_, _| {});
         prop_assert_eq!(da, db);
@@ -505,8 +512,8 @@ proptest! {
     /// successor-distinctness is checked only for the placement phases, where a
     /// duplicate really would mean a bug in the masks.
     #[test]
-    fn select_is_injective(seed in any::<u64>(), choices in choices_strategy()) {
-        let board = Board::standard();
+    fn select_is_injective(seed in any::<u64>(), board_seed in any::<u64>(), choices in choices_strategy()) {
+        let board = Board::shuffled(board_seed);
         drive(seed, &choices, &board, |s, la| {
             let n = la.count();
             let listed = la.to_vec();
@@ -544,8 +551,11 @@ proptest! {
 #[cfg(debug_assertions)]
 #[test]
 fn check_ratio_bound_holds_over_full_games() {
-    let board = Board::standard();
+    // A board per seed: the worst case for the bound is a hand of five
+    // resources against a player holding several 2:1 ports, and that is a
+    // layout question. On one fixed board it may simply never come up.
     for seed in 0..25u64 {
+        let board = Board::shuffled(seed);
         catan_core::counters::reset();
         let (_end, decisions) = drive(seed, &[7, 3, 11, 2, 29, 5], &board, |_, _| {});
         assert_eq!(

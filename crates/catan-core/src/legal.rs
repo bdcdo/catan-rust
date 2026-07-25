@@ -92,6 +92,15 @@ pub struct LegalActions {
 
 const _: () = assert!(size_of::<LegalActions>() == 48);
 
+/// Per-category populations of a [`LegalActions`], in canonical order:
+/// settlements, cities, roads, robber hexes, bank trades, flags.
+pub type Counts = [u32; 6];
+
+#[inline]
+pub fn total(counts: &Counts) -> u32 {
+    counts[0] + counts[1] + counts[2] + counts[3] + counts[4] + counts[5]
+}
+
 impl LegalActions {
     pub const EMPTY: LegalActions = LegalActions {
         settlements: 0,
@@ -102,14 +111,26 @@ impl LegalActions {
         flags: 0,
     };
 
+    /// Population of each category, in canonical order.
+    ///
+    /// The playout loop needs both the total and the per-category breakdown at
+    /// every decision — the total to bound the policy's choice, the breakdown to
+    /// resolve it. Computing them separately does the same six popcounts twice.
+    #[inline]
+    pub fn counts(&self) -> Counts {
+        [
+            self.settlements.count_ones(),
+            self.cities.count_ones(),
+            self.roads.count_ones(),
+            self.robber_hex.count_ones(),
+            self.bank_trades.count_ones(),
+            self.flags.count_ones(),
+        ]
+    }
+
     #[inline]
     pub fn count(&self) -> u32 {
-        self.settlements.count_ones()
-            + self.cities.count_ones()
-            + self.roads.count_ones()
-            + self.robber_hex.count_ones()
-            + self.bank_trades.count_ones()
-            + self.flags.count_ones()
+        total(&self.counts())
     }
 
     #[inline]
@@ -118,12 +139,23 @@ impl LegalActions {
     }
 
     /// The `k`-th legal action in canonical order. `k` must be `< count()`.
+    ///
+    /// A wrapper over [`select_with`](Self::select_with) for callers that do not
+    /// already hold the counts. The hot loop uses `select_with`.
     #[inline]
     pub fn select(&self, k: u32) -> Action {
-        debug_assert!(k < self.count(), "action index {k} out of range");
+        self.select_with(&self.counts(), k)
+    }
+
+    /// [`select`](Self::select) given counts already computed by
+    /// [`counts`](Self::counts). `counts` must be this set's own.
+    #[inline]
+    pub fn select_with(&self, counts: &Counts, k: u32) -> Action {
+        debug_assert_eq!(*counts, self.counts(), "counts belong to another set");
+        debug_assert!(k < total(counts), "action index {k} out of range");
         let mut k = k;
 
-        let c = self.settlements.count_ones();
+        let c = counts[0];
         if k < c {
             return Action::new(
                 K_BUILD_SETTLEMENT,
@@ -132,19 +164,19 @@ impl LegalActions {
         }
         k -= c;
 
-        let c = self.cities.count_ones();
+        let c = counts[1];
         if k < c {
             return Action::new(K_BUILD_CITY, select_bit_u64(self.cities, k) as u8);
         }
         k -= c;
 
-        let c = self.roads.count_ones();
+        let c = counts[2];
         if k < c {
             return Action::new(K_BUILD_ROAD, select_bit_u128(self.roads, k) as u8);
         }
         k -= c;
 
-        let c = self.robber_hex.count_ones();
+        let c = counts[3];
         if k < c {
             return Action::new(
                 K_MOVE_ROBBER,
@@ -153,7 +185,7 @@ impl LegalActions {
         }
         k -= c;
 
-        let c = self.bank_trades.count_ones();
+        let c = counts[4];
         if k < c {
             return Action::new(
                 K_MARITIME_TRADE,

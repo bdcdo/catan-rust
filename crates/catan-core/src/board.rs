@@ -135,9 +135,31 @@ impl Board {
         Board::from_spiral(RESOURCE_BAG)
     }
 
+    /// A random but well-formed board: the resource bag and the port kinds are
+    /// permuted, then laid down exactly as [`Board::standard`] lays them.
+    ///
+    /// This exists for the property tests, which otherwise assert everything
+    /// about a single fixed layout — one where the desert is always the centre
+    /// hex. It is deliberately *not* used by the benchmarks or the throughput
+    /// gate: those need positions that stay comparable between runs, and
+    /// PERF.md means nothing if the board moves under it.
+    pub fn shuffled(seed: u64) -> Board {
+        let mut rng = crate::rng::seed_state(seed);
+        let mut bag = RESOURCE_BAG;
+        shuffle(&mut rng, &mut bag);
+        let mut ports = STANDARD_PORT_KINDS;
+        shuffle(&mut rng, &mut ports);
+        Board::from_spiral_with_ports(bag, ports)
+    }
+
     /// Lay `bag` along the spiral, then lay the number tokens along the spiral
     /// skipping the desert. `bag` must be a permutation of [`RESOURCE_BAG`].
     pub fn from_spiral(bag: [u8; N_HEXES]) -> Board {
+        Board::from_spiral_with_ports(bag, STANDARD_PORT_KINDS)
+    }
+
+    /// [`from_spiral`](Board::from_spiral) with the port kinds chosen too.
+    pub fn from_spiral_with_ports(bag: [u8; N_HEXES], port_kind: [u8; N_PORTS]) -> Board {
         let mut hex_resource = [DESERT; N_HEXES];
         for (i, &h) in SPIRAL.iter().enumerate() {
             hex_resource[h as usize] = bag[i];
@@ -152,7 +174,19 @@ impl Board {
             t += 1;
         }
         assert_eq!(t, TOKEN_ORDER.len());
-        Board::new(hex_resource, hex_number, STANDARD_PORT_KINDS)
+        Board::new(hex_resource, hex_number, port_kind)
+    }
+}
+
+/// Fisher-Yates, on the exactly-uniform reduction rather than the cheap one.
+/// This runs once per board, never on the hot path, so there is no reason to
+/// take the bias.
+fn shuffle<const K: usize>(state: &mut u64, xs: &mut [u8; K]) {
+    let mut i = K;
+    while i > 1 {
+        i -= 1;
+        let j = crate::rng::below_unbiased(state, i as u32 + 1) as usize;
+        xs.swap(i, j);
     }
 }
 
@@ -275,5 +309,47 @@ mod tests {
         for &e in PORT_EDGES.iter() {
             assert!(BOUNDARY_EDGES & (1u128 << e) != 0);
         }
+    }
+
+    #[test]
+    fn every_shuffled_board_is_well_formed() {
+        // The property tests take a board per case, so a malformed one would
+        // show up as a confusing rules failure rather than as a board bug.
+        for seed in 0..200u64 {
+            let b = Board::shuffled(seed);
+
+            let mut res = [0u32; 6];
+            for &r in b.hex_resource.iter() {
+                res[r as usize] += 1;
+            }
+            assert_eq!(res, [4, 3, 4, 4, 3, 1], "seed {seed}: wrong resource bag");
+
+            assert_eq!(b.hex_number[b.desert as usize], 0);
+            let producing: u32 = b.roll_len.iter().map(|&n| n as u32).sum();
+            assert_eq!(producing, 18, "seed {seed}");
+            assert_eq!(b.roll_len[7], 0);
+
+            let mut kinds = [0u32; N_PORT_KINDS];
+            for &k in b.port_kind.iter() {
+                kinds[k as usize] += 1;
+            }
+            assert_eq!(kinds, [1, 1, 1, 1, 1, 4], "seed {seed}: wrong port bag");
+            let sum: u32 = b.port_masks.iter().map(|m| m.count_ones()).sum();
+            assert_eq!(sum, 18, "seed {seed}: port masks overlap");
+        }
+    }
+
+    #[test]
+    fn shuffling_actually_moves_the_desert_around() {
+        // If the shuffle were a no-op the property tests would silently go on
+        // covering exactly one layout, which is the thing this is here to fix.
+        let deserts: std::collections::BTreeSet<u8> =
+            (0..200u64).map(|s| Board::shuffled(s).desert).collect();
+        assert!(
+            deserts.len() > 10,
+            "the desert only landed on {} distinct hexes",
+            deserts.len()
+        );
+        assert_eq!(Board::shuffled(7).desert, Board::shuffled(7).desert);
     }
 }

@@ -1,6 +1,7 @@
 //! The playout loop, and the statistics that make its speed interpretable.
 
 use crate::board::Board;
+use crate::legal;
 use crate::policy::Policies;
 use crate::rules;
 use crate::state::{GameState, N_PHASES, N_PLAYERS, Phase};
@@ -78,13 +79,16 @@ pub fn play_game<P: Policies>(
         // Exactly once per decision. Calling it twice — once to count, once to
         // select — would quietly turn decisions/s into a different number.
         let la = rules::generate(&s);
-        let n = la.count();
+        // Once, not twice: `count()` and `select()` do the same six popcounts,
+        // and this loop needs both at every decision.
+        let counts = la.counts();
+        let n = legal::total(&counts);
         debug_assert!(n > 0, "no legal action in {:?}", s.phase);
 
         stats.phase_decisions[s.phase.index()] += 1;
         let k = policies.choose(s.current, &s, board, &la, n);
         debug_assert!(k < n, "policy chose index {k} of {n}");
-        rules::apply(&mut s, board, la.select(k));
+        rules::apply(&mut s, board, la.select_with(&counts, k));
 
         decisions += 1;
         if decisions >= MAX_DECISIONS {

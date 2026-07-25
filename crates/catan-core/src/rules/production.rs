@@ -27,6 +27,13 @@ pub fn distribute(s: &mut GameState, board: &Board, roll: u8) {
             continue;
         }
         let corners = HEX_INTERSECTIONS[hex as usize];
+        // Gating this on `corners & s.occupied == 0` — skip a hex nobody has
+        // built on, rather than running four players through it — was tried and
+        // measured at no difference: 11 184 against 11 191 games/s over five
+        // interleaved 50 000-game runs, ranges fully overlapping. A roll turns
+        // at most two hexes, so the gate can save at most two four-player passes
+        // and costs a branch on every one that does produce. Not worth the extra
+        // dependency on `occupied` being current.
         let row = &mut owed[res as usize];
         let mut any = 0u32;
         for (p, ps) in s.players.iter().enumerate() {
@@ -90,6 +97,20 @@ mod tests {
         (h, b.hex_number[h as usize])
     }
 
+    /// Re-derive `occupied` and `blocked` after a test has planted buildings by
+    /// writing the bitboards directly.
+    ///
+    /// The engine maintains these in `place_settlement`, and a property test
+    /// asserts they never drift, so a fixture that sets `settlements` and
+    /// `cities` and stops is describing a state the engine cannot reach. Nothing
+    /// in `distribute` reads them today, but a fixture is cheaper to keep honest
+    /// than to debug later.
+    fn settle(s: &mut GameState) {
+        let (occ, blk) = s.recompute_occupancy();
+        s.occupied = occ;
+        s.blocked = blk;
+    }
+
     #[test]
     fn cities_pay_double_and_the_robber_blocks() {
         let b = wood_board();
@@ -101,6 +122,7 @@ mod tests {
         s.players[0].settlements = 1u64 << v0;
         s.players[0].cities = 1u64 << v1;
         s.robber = b.desert;
+        settle(&mut s);
 
         distribute(&mut s, &b, roll);
         // Settlement 1 + city 2 from this hex, plus nothing else since no other
@@ -125,6 +147,7 @@ mod tests {
         let corners = HEX_INTERSECTIONS[hex as usize];
         s.players[0].settlements = corners; // 6 corners, so 6 wood owed
         s.robber = b.desert;
+        settle(&mut s);
         s.bank[WOOD as usize] = 4;
 
         distribute(&mut s, &b, roll);
@@ -146,6 +169,7 @@ mod tests {
         s.players[0].settlements = bits[0..3].iter().fold(0, |a, &i| a | (1u64 << i));
         s.players[1].settlements = bits[3..6].iter().fold(0, |a, &i| a | (1u64 << i));
         s.robber = b.desert;
+        settle(&mut s);
         s.bank[WOOD as usize] = 5;
 
         distribute(&mut s, &b, roll);
@@ -161,6 +185,7 @@ mod tests {
         // Scatter some buildings around.
         s.players[0].settlements = 0b1010_1010_1010;
         s.players[1].cities = 0b0101_0101_0000 << 12;
+        settle(&mut s);
         for roll in [2u8, 3, 4, 5, 6, 8, 9, 10, 11, 12] {
             distribute(&mut s, &b, roll);
             for r in 0..N_RESOURCES {

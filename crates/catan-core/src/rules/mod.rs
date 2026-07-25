@@ -239,16 +239,17 @@ fn maritime_trades(s: &GameState, me: &crate::state::PlayerState) -> u32 {
 // Transition
 // ---------------------------------------------------------------------------
 
-/// Action kinds after which the score can differ from what it was before.
+/// Action kinds after which some player's victory-point total can differ from
+/// what it was before.
 ///
 /// Everything else — rolling, trading, discarding, moving the robber, stealing,
 /// monopoly, year of plenty, skipping — moves resources or the phase around and
 /// cannot touch a single victory point. Roll alone is about a third of all
-/// decisions (966 decisions over 315.7 turns), so gating on this is worth the
+/// decisions (970 decisions over 316.5 turns), so gating on this is worth the
 /// one branch it costs.
 ///
-/// `END_TURN` is in the list not because it scores but because it changes the
-/// turn owner, and only the turn owner can win.
+/// `K_END_TURN` is deliberately absent: see the dispatch at the end of
+/// [`apply`].
 ///
 /// A missing entry here does not produce a subtly wrong game: the property test
 /// re-derives every player's total at every decision of every game
@@ -261,8 +262,7 @@ const fn changes_score(kind: u8) -> bool {
             | K_BUILD_CITY      // +1
             | K_BUILD_ROAD      // longest road
             | K_BUY_DEV         // the card drawn may be a victory point
-            | K_PLAY_KNIGHT     // largest army
-            | K_END_TURN // a new owner, who may already be on ten
+            | K_PLAY_KNIGHT // largest army
     )
 }
 
@@ -459,8 +459,16 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
         Phase::GameOver => debug_assert!(false, "an action was applied after the game ended"),
     }
 
-    if changes_score(a.kind()) {
-        victory::refresh(s);
+    match a.kind() {
+        // `end_turn` is the one kind that changes who can win without changing
+        // what anybody holds. Every cached `vps` is already current — every
+        // path that moves a victory-point component is a `changes_score` kind
+        // and refreshed on the spot — so recomputing four totals here would be
+        // a proven no-op. Only the new owner has to be tested, and end_turn is
+        // about a third of all decisions.
+        K_END_TURN => victory::check_owner_won(s),
+        k if changes_score(k) => victory::refresh(s),
+        _ => {}
     }
 }
 
