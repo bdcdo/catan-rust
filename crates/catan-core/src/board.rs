@@ -65,11 +65,12 @@ pub struct Board {
     pub roll_len: [u8; 13],
     /// Port kind per port, in coastline order.
     pub port_kind: [u8; N_PORTS],
-    /// Port kind reachable from each intersection, or [`NONE`].
-    pub port_at: [u8; N_INTERSECTIONS],
     /// `port_masks[k]` is the set of intersections granting port kind `k`.
-    /// This is the form the hot path uses: settling on `v` costs six
-    /// test-and-or pairs, which the compiler unrolls.
+    ///
+    /// The only form kept: settling on `v` costs six test-and-or pairs, which
+    /// the compiler unrolls. A per-intersection `[u8; 54]` lookup would hold
+    /// exactly the same fact in a second place, and the masks are disjoint, so
+    /// "which port is at `v`" is one scan away when a caller wants it.
     pub port_masks: [u64; N_PORT_KINDS],
 }
 
@@ -106,19 +107,13 @@ impl Board {
             *slot += 1;
         }
 
-        let mut port_at = [NONE; N_INTERSECTIONS];
+        // No two ports may share an intersection — that is what makes the masks
+        // disjoint, and it is already a compile-time assertion over
+        // `PORT_INTERSECTIONS` in `topology`. Here we only fold them by kind.
         let mut port_masks = [0u64; N_PORT_KINDS];
         for (p, &kind) in port_kind.iter().enumerate() {
             assert!((kind as usize) < N_PORT_KINDS, "invalid port kind {kind}");
-            let m = PORT_INTERSECTIONS[p];
-            port_masks[kind as usize] |= m;
-            let mut rest = m;
-            while rest != 0 {
-                let v = rest.trailing_zeros() as usize;
-                rest &= rest - 1;
-                debug_assert_eq!(port_at[v], NONE, "two ports on intersection {v}");
-                port_at[v] = kind;
-            }
+            port_masks[kind as usize] |= PORT_INTERSECTIONS[p];
         }
 
         Board {
@@ -128,7 +123,6 @@ impl Board {
             roll_hexes,
             roll_len,
             port_kind,
-            port_at,
             port_masks,
         }
     }
@@ -159,11 +153,6 @@ impl Board {
         }
         assert_eq!(t, TOKEN_ORDER.len());
         Board::new(hex_resource, hex_number, STANDARD_PORT_KINDS)
-    }
-
-    /// Total number of producing hexes. Always 18 on a standard board.
-    pub fn producing_hexes(&self) -> u32 {
-        self.roll_len.iter().map(|&n| n as u32).sum()
     }
 }
 
@@ -232,7 +221,8 @@ mod tests {
         assert_eq!(b.roll_len[7], 0, "nobody produces on a seven");
         assert_eq!(b.roll_len[0], 0);
         assert_eq!(b.roll_len[1], 0);
-        assert_eq!(b.producing_hexes(), 18, "18 hexes carry a number");
+        let producing: u32 = b.roll_len.iter().map(|&n| n as u32).sum();
+        assert_eq!(producing, 18, "18 hexes carry a number");
         assert_eq!(b.hex_number[b.desert as usize], 0);
 
         // Every producing entry must agree with hex_resource, and no producing
@@ -264,21 +254,21 @@ mod tests {
         }
         assert_eq!(kinds, [1, 1, 1, 1, 1, 4], "5 specific ports and 4 generic");
 
-        // 18 distinct intersections carry a port, and port_masks partitions them.
-        let with_port = b.port_at.iter().filter(|&&k| k != NONE).count();
-        assert_eq!(with_port, 18);
+        // 18 distinct intersections carry a port, and port_masks partitions
+        // them: the union has 18 bits and so does the sum of the parts, which
+        // can only both hold if no intersection appears in two masks.
         let union = b.port_masks.iter().fold(0u64, |a, &m| a | m);
         assert_eq!(union.count_ones(), 18);
         let sum: u32 = b.port_masks.iter().map(|m| m.count_ones()).sum();
         assert_eq!(sum, 18, "port_masks must be disjoint");
 
-        // port_at and port_masks must agree.
-        for (v, &k) in b.port_at.iter().enumerate() {
-            if k == NONE {
-                assert!(union & (1u64 << v) == 0);
-            } else {
-                assert!(b.port_masks[k as usize] & (1u64 << v) != 0);
-            }
+        // Each mask must match the ports of that kind, edge by edge.
+        for (p, &kind) in b.port_kind.iter().enumerate() {
+            assert_eq!(
+                b.port_masks[kind as usize] & PORT_INTERSECTIONS[p],
+                PORT_INTERSECTIONS[p],
+                "port {p} is missing from the mask for kind {kind}"
+            );
         }
 
         // Every port sits on the coast.

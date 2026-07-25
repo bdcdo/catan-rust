@@ -25,14 +25,6 @@ pub const YEAR_OF_PLENTY: u8 = 3;
 pub const MONOPOLY: u8 = 4;
 pub const N_DEV_KINDS: usize = 5;
 
-pub const DEV_NAMES: [&str; N_DEV_KINDS] = [
-    "knight",
-    "vp",
-    "road_building",
-    "year_of_plenty",
-    "monopoly",
-];
-
 /// 14 knights, 5 victory points, 2 each of the other three: 25 cards.
 ///
 /// Stored and drawn as counts, never as a shuffled `Vec`. Drawing kind `i` with

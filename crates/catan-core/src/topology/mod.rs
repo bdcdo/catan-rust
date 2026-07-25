@@ -27,8 +27,14 @@ pub const INTERSECTION_DEGREE: [u8; N_INTERSECTIONS] = T.intersection_degree;
 pub const INTERSECTION_EDGE_MASK: [u128; N_INTERSECTIONS] = T.intersection_edge_mask;
 pub const EDGE_ENDS: [(u8, u8); N_EDGES] = T.edge_ends;
 pub const EDGE_END_MASK: [u64; N_EDGES] = T.edge_end_mask;
-pub const EDGE_ADJACENT: [u128; N_EDGES] = T.edge_adjacent;
 pub const BOUNDARY_EDGES: u128 = T.boundary_edges;
+
+/// Edges sharing an endpoint with `e`, excluding `e` itself. See
+/// [`derive::edge_adjacent`] for why this is a `const fn` and not a table.
+#[inline]
+pub const fn edge_adjacent(e: u8) -> u128 {
+    derive::edge_adjacent(&T, e as usize)
+}
 pub const COASTLINE: [u8; N_COASTAL] = T.coastline;
 
 /// Where the 9 ports sit along the 30-edge coastline.

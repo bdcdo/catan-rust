@@ -5,7 +5,7 @@ use catan_core::board::Board;
 use catan_core::legal::LegalActions;
 use catan_core::policy::RandomPolicy;
 use catan_core::sim;
-use catan_core::state::{GameState, N_PHASES, PlayerState};
+use catan_core::state::{GameState, PHASE_NAMES, PlayerState};
 use catan_core::topology::*;
 
 fn main() -> ExitCode {
@@ -97,22 +97,6 @@ fn dump_ports() {
         );
     }
 }
-
-const PHASE_NAMES: [&str; N_PHASES] = [
-    "setup_settle",
-    "setup_road",
-    "roll",
-    "discard",
-    "move_robber",
-    "steal",
-    "main",
-    "road_bld_1",
-    "road_bld_2",
-    "yop_1",
-    "yop_2",
-    "monopoly",
-    "game_over",
-];
 
 fn flag_value(args: &[String], name: &str, default: u64) -> u64 {
     args.iter()

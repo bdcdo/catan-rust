@@ -29,22 +29,6 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub fn merge(&mut self, other: &Stats) {
-        self.games += other.games;
-        self.decisions += other.decisions;
-        self.turns += other.turns;
-        self.stalemates += other.stalemates;
-        for p in 0..N_PLAYERS {
-            self.winners[p] += other.winners[p];
-            for v in 0..13 {
-                self.vp_hist[p][v] += other.vp_hist[p][v];
-            }
-        }
-        for p in 0..N_PHASES {
-            self.phase_decisions[p] += other.phase_decisions[p];
-        }
-    }
-
     pub fn decisions_per_game(&self) -> f64 {
         if self.games == 0 {
             0.0
