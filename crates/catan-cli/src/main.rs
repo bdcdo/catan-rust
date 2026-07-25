@@ -120,7 +120,9 @@ fn cmd_playout(args: &[String]) {
     println!("wall           {secs:>12.3} s");
     println!("games/s        {:>12.1}", stats.games as f64 / secs);
     println!("decisions/s    {:>12.0}", stats.decisions as f64 / secs);
+    println!("actions/s      {:>12.0}", stats.actions as f64 / secs);
     println!("decisions/game {:>12.1}", stats.decisions_per_game());
+    println!("actions/game   {:>12.1}", stats.actions_per_game());
     println!("turns/game     {:>12.1}", stats.turns_per_game());
     println!("stalemates     {:>12}", stats.stalemates);
     print!("win rate      ");

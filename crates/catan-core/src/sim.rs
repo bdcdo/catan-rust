@@ -6,17 +6,30 @@ use crate::policy::Policies;
 use crate::rules;
 use crate::state::{GameState, N_PHASES, N_PLAYERS, Phase};
 
-/// A game is abandoned after this many decisions. Random play finishes in a few
+/// A game is abandoned after this many *actions*. Random play finishes in a few
 /// thousand; anything near this bound is a rules bug, not a long game.
-pub const MAX_DECISIONS: u32 = 100_000;
+///
+/// Counted in actions rather than decisions because a forced state does not
+/// produce a decision (see [`play_game`]), so a chain of them would advance for
+/// ever against a decision-based bound.
+pub const MAX_ACTIONS: u32 = 100_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub games: u64,
-    /// The headline denominator. Never report games/s without this.
+    /// States where the policy was actually asked something — a position with
+    /// two or more legal actions.
+    ///
+    /// This is the denominator for search work, and it is *not* the denominator
+    /// for engine work: forced states cost `generate` and `apply` like any
+    /// other, they just do not ask anybody anything. Report [`Stats::actions`]
+    /// alongside it, or a change that only elides forced states looks like a
+    /// throughput regression.
     pub decisions: u64,
+    /// Every action applied, forced or chosen. The engine-work denominator.
+    pub actions: u64,
     pub turns: u64,
-    /// Games abandoned at [`MAX_DECISIONS`].
+    /// Games abandoned at [`MAX_ACTIONS`].
     pub stalemates: u64,
     pub winners: [u64; N_PLAYERS],
     /// Final victory points, bucketed 0..=12.
@@ -38,6 +51,16 @@ impl Stats {
         }
     }
 
+    /// The one to check when a game length looks wrong: it does not move when
+    /// forced states stop being counted as decisions.
+    pub fn actions_per_game(&self) -> f64 {
+        if self.games == 0 {
+            0.0
+        } else {
+            self.actions as f64 / self.games as f64
+        }
+    }
+
     pub fn turns_per_game(&self) -> f64 {
         if self.games == 0 {
             0.0
@@ -56,7 +79,24 @@ impl Stats {
 pub struct Outcome {
     pub winner: Option<u8>,
     pub decisions: u32,
+    pub actions: u32,
     pub turns: u16,
+}
+
+/// Whether a position with `n` legal actions is a decision at all.
+///
+/// One legal action is not a choice — applying it is the only thing that can
+/// happen — so it is not shown to the policy and not counted. Rolling is the
+/// bulk of it: about a third of all actions, and forced whenever the owner has
+/// no playable development card.
+///
+/// `Discard` is exempt even though it always has exactly one action. That is an
+/// artefact of the current model, not of the rules: which cards go is decided
+/// inside `apply` by `robber::choose_discard`, and eliding the state would hide
+/// that M3 has to turn it into a real choice.
+#[inline]
+fn is_decision(phase: Phase, n: u32) -> bool {
+    n > 1 || phase == Phase::Discard
 }
 
 /// Play one game to completion, recording into `stats`.
@@ -71,36 +111,44 @@ pub fn play_game<P: Policies>(
 ) -> Outcome {
     let mut s = GameState::new(seed, board);
     let mut decisions: u32 = 0;
+    let mut actions: u32 = 0;
 
     loop {
         if s.phase == Phase::GameOver {
             break;
         }
-        // Exactly once per decision. Calling it twice — once to count, once to
-        // select — would quietly turn decisions/s into a different number.
+        // Exactly once per action. Calling it twice — once to count, once to
+        // select — would quietly turn the throughput figures into different
+        // numbers. Note that it runs for forced states too: there is no way to
+        // know a state is forced without generating it.
         let la = rules::generate(&s);
         // Once, not twice: `count()` and `select()` do the same six popcounts,
-        // and this loop needs both at every decision.
+        // and this loop needs both at every action.
         let counts = la.counts();
         let n = legal::total(&counts);
         debug_assert!(n > 0, "no legal action in {:?}", s.phase);
 
-        stats.phase_decisions[s.phase.index()] += 1;
-        // Nothing to choose means nothing to ask. Here rather than inside
-        // `RandomPolicy` so it holds for every `Policies` implementation by
-        // construction: a policy that consumed randomness on a forced state
-        // would make its stream depend on how many forced states it was shown,
-        // which is exactly what the next commit changes.
-        let k = if n == 1 {
-            0
+        let k = if is_decision(s.phase, n) {
+            stats.phase_decisions[s.phase.index()] += 1;
+            decisions += 1;
+            // Nothing to choose means nothing to ask. Outside the policy so it
+            // holds for every `Policies` implementation by construction: one
+            // that consumed randomness on a forced state would make its stream
+            // depend on how many forced states it was shown, and eliding them
+            // would then change the games.
+            if n == 1 {
+                0
+            } else {
+                policies.choose(s.current, &s, board, &la, n)
+            }
         } else {
-            policies.choose(s.current, &s, board, &la, n)
+            0
         };
         debug_assert!(k < n, "policy chose index {k} of {n}");
         rules::apply(&mut s, board, la.select_with(&counts, k));
 
-        decisions += 1;
-        if decisions >= MAX_DECISIONS {
+        actions += 1;
+        if actions >= MAX_ACTIONS {
             stats.stalemates += 1;
             break;
         }
@@ -109,6 +157,7 @@ pub fn play_game<P: Policies>(
     let winner = rules::victory::winner(&s);
     stats.games += 1;
     stats.decisions += decisions as u64;
+    stats.actions += actions as u64;
     stats.turns += s.turn as u64;
     if let Some(w) = winner {
         stats.winners[w as usize] += 1;
@@ -120,6 +169,7 @@ pub fn play_game<P: Policies>(
     Outcome {
         winner,
         decisions,
+        actions,
         turns: s.turn,
     }
 }
@@ -167,12 +217,33 @@ mod tests {
 
     #[cfg(debug_assertions)]
     #[test]
-    fn generate_is_called_once_per_decision() {
-        // If this ever fails, decisions/s stops meaning what the README says.
+    fn generate_is_called_once_per_action() {
+        // Once per *action*, not per decision: a forced state still has to be
+        // generated to be discovered as forced. If this ever fails, the
+        // throughput denominators stop meaning what PERF.md says.
         crate::counters::reset();
         let board = Board::standard();
         let mut stats = Stats::default();
         let out = play_game(11, &board, &mut RandomPolicy::seats(11), &mut stats);
-        assert_eq!(crate::counters::generate_calls(), out.decisions as u64);
+        assert_eq!(crate::counters::generate_calls(), out.actions as u64);
+    }
+
+    #[test]
+    fn forced_states_are_actions_but_not_decisions() {
+        let board = Board::standard();
+        let mut stats = Stats::default();
+        let out = play_game(11, &board, &mut RandomPolicy::seats(11), &mut stats);
+        assert!(
+            out.decisions < out.actions,
+            "no forced state was elided: {} decisions of {} actions",
+            out.decisions,
+            out.actions
+        );
+        // Rolling is the bulk of what gets elided, and it is roughly one per
+        // turn, so the gap should be substantial rather than incidental.
+        assert!(
+            (out.actions - out.decisions) > out.turns as u32,
+            "fewer elisions than turns, which cannot be right if rolls are forced"
+        );
     }
 }

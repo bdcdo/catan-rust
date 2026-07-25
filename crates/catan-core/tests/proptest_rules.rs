@@ -16,7 +16,7 @@ use catan_core::board::{Board, N_PORT_KINDS};
 use catan_core::cards::*;
 use catan_core::legal::LegalActions;
 use catan_core::rules;
-use catan_core::sim::MAX_DECISIONS;
+use catan_core::sim::MAX_ACTIONS;
 use catan_core::state::{GameState, N_PLAYERS, NO_HOLDER, Phase, PlayerState, flags, turn_owner};
 use catan_core::topology::*;
 use proptest::prelude::*;
@@ -293,7 +293,7 @@ where
     let mut s = GameState::new(seed, board);
     let mut i = 0usize;
     let mut decisions = 0u32;
-    while s.phase != Phase::GameOver && decisions < MAX_DECISIONS {
+    while s.phase != Phase::GameOver && decisions < MAX_ACTIONS {
         let la = rules::generate(&s);
         let n = la.count();
         assert!(n > 0, "no legal action in {:?}", s.phase);
@@ -475,7 +475,7 @@ proptest! {
         let (end, decisions) = drive(seed, &choices, &board, |_, la| {
             assert!(la.count() > 0);
         });
-        prop_assert!(decisions < MAX_DECISIONS, "game did not finish in {decisions} decisions");
+        prop_assert!(decisions < MAX_ACTIONS, "game did not finish in {decisions} actions");
         prop_assert_eq!(end.phase, Phase::GameOver);
         prop_assert!(rules::victory::winner(&end).is_some());
         prop_assert_eq!(rules::generate(&end).count(), 0, "a finished game offers no actions");
