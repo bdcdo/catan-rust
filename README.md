@@ -51,8 +51,8 @@ M0 through M2 are done. One core, Intel Xeon at 2.80 GHz:
 | | measured | gate | Catanatron |
 |---|---:|---:|---:|
 | `size_of::<GameState>()` | **304 B** | <= 320 B | 58 µs to copy |
-| random games/s | **8309** | >= 2000 | 26.2 |
-| decisions/s | **8.02 M** | — | — |
+| random games/s | **9350** | >= 2000 | 26.2 |
+| decisions/s | **9.35 M** | — | — |
 | turns/game | 315.7 | — | ~334 |
 
 `turns/game` matching Catanatron's published figure for random agents is weak

@@ -10,65 +10,121 @@ cargo bench -p catan-core
 
 Benchmark numbers are only comparable within a single runner class.
 
+Two columns appear throughout: **M2** is the state at the M2 gate, **now** is
+after the review pass that gated the victory-point refresh and narrowed the
+production payout. Both were measured on the same runner in the same session,
+interleaved, so the comparison is real rather than remembered.
+
+The two builds play **byte-identical games** — same `decisions/game`, same
+`turns/game`, same per-seat win rates, same phase histogram over 20 000 games.
+None of the changes below alter a rule.
+
 ## M2 gate
 
-| | measured | target | Catanatron (Python) |
-|---|---:|---:|---:|
-| random games/s | **8309** | 2000 | 26.2 |
-| decisions/s | **8.02 M** | — | — |
-| decisions/game | 966 | — | — |
-| turns/game | 315.7 | — | ~334 |
+| | M2 | now | target | Catanatron (Python) |
+|---|---:|---:|---:|---:|
+| random games/s | 8309 | **9350** | 2000 | 26.2 |
+| decisions/s | 8.02 M | **9.35 M** | — | — |
+| decisions/game | 965.8 | 965.8 | — | — |
+| turns/game | 315.7 | 315.7 | — | ~334 |
+
+Throughput is the mean of five interleaved 50 000-game runs of each build;
+every round favoured `now`, with no overlap between the two ranges
+(8.04–8.40 M against 9.00–9.64 M). That is **+15%**.
 
 `turns/game` is the sanity check, not a performance figure: it lands close to
 Catanatron's published number for random agents, which is weak but real evidence
 that the rules agree. `decisions/game` is the hidden variable behind games/s —
 a rules bug that lengthens games looks exactly like a performance regression,
-and the two want different diagnoses. Read it first when the gate fails.
+and the two want different diagnoses. Read it first when the gate fails. It is
+also the guard on this table: a speedup that moves it has changed a rule.
 
 ## Where the time goes
 
 `generate` (ns per call, one call per decision):
 
-| position | ns |
-|---|---:|
-| setup settlement | 9.2 |
-| setup road | 9.8 |
-| roll | 9.3 |
-| discard | 9.3 |
-| move robber | 9.3 |
-| main, turn 8 | 12.7 |
-| main, turn 40 | 15.3 |
-| main, turn 70 | 15.0 |
+| position | M2 | now |
+|---|---:|---:|
+| setup settlement | 9.2 | 8.9 |
+| setup road | 9.8 | 9.6 |
+| roll | 9.3 | 9.4 |
+| discard | 9.3 | 9.4 |
+| move robber | 9.3 | 9.3 |
+| main, turn 8 | 12.7 | **11.4** |
+| main, turn 40 | 15.3 | 15.9 |
+| main, turn 70 | 15.0 | 15.5 |
 
 Flat across positions, and that is the point: the cost gates mean a late-game
 state with a full board costs about the same as an empty one, because
 unaffordable categories are never generated. A generate-and-filter engine would
 show this number climbing with board occupancy.
 
-`apply` (ns, by action kind):
+Turn 8 is the one that moved, and it is the one the cost gates had missed:
+maritime trade used to scan all five bank stocks before asking whether the
+player could give anything away. An early-game hand can afford nothing, so those
+five checks always produced zero actions. Asking the hand first restores the
+rule the rest of the file already followed.
 
-| kind | ns | | kind | ns |
-|---|---:|---|---|---:|
-| road | 62.7 | | discard | 76.1 |
-| roll | 61.2 | | buy_dev | 43.3 |
-| settlement | 43.3 | | trade | 36.3 |
-| city | 40.2 | | end_turn | 36.1 |
-| robber | 40.0 | | knight | 35.1 |
-| steal | 38.8 | | monopoly | 34.6 |
+`apply` (ns, by action kind). These are measured through two `black_box` calls,
+so each carries roughly a `GameState` copy of fixed overhead:
 
-`road` and `roll` are the expensive ones for understandable reasons: a road
-triggers the longest-road recompute, and a roll runs production across every
-player.
+| kind | M2 | now | | kind | M2 | now |
+|---|---:|---:|---|---|---:|---:|
+| road | 62.7 | 62.6 | | discard | 76.1 | **58.6** |
+| roll | 61.2 | **41.8** | | buy_dev | 43.3 | 44.3 |
+| settlement | 43.3 | 46.6 | | trade | 36.3 | **19.0** |
+| city | 40.2 | 38.9 | | end_turn | 36.1 | 34.8 |
+| robber | 40.0 | **22.0** | | knight | 35.1 | 34.9 |
+| steal | 38.8 | **25.6** | | monopoly | 34.6 | **19.1** |
+
+The kinds that halved are exactly the ones that cannot change the score. Every
+`apply` used to end by recomputing all four players' victory points; now it does
+so only after the six kinds that can move a point — settlement, city, road (via
+longest road), buy_dev (the card may be a victory point), knight (largest army)
+and end_turn (a new owner, who may already be on ten). Rolling, trading,
+discarding, moving the robber, stealing, monopoly and year of plenty move
+resources and phases around and cannot touch a single point.
+
+That is worth the branch because of how the decisions are actually spread:
+
+| phase | share of decisions |
+|---|---:|
+| main | 52.4% |
+| roll | 32.7% |
+| move robber | 6.5% |
+| steal | 3.8% |
+| discard | 2.2% |
+| setup | 1.6% |
+| dev-card phases | 0.8% |
+
+Roll alone is a third of every game, and roll is one of the kinds that cannot
+score. The safety net is that the property suite re-derives every player's total
+at every decision of every game, so a missing entry in that list fails loudly
+rather than producing a subtly wrong game.
+
+`road` did not move, and that is expected: it triggers the longest-road
+recompute, which dominates everything else in it.
 
 Other primitives:
 
-| | ns |
-|---|---:|
-| `GameState` copy (304 B) | 22.8 |
-| `fingerprint` | 30.9 |
-| `longest_road` recompute, busiest seat | 80.1 |
-| `production::distribute` | 54.6 |
-| `LegalActions::count` | 11.0 |
+| | M2 | now |
+|---|---:|---:|
+| `GameState` copy (304 B) | 22.8 | 21.9 |
+| `fingerprint` | 30.9 | 30.7 |
+| `longest_road` recompute, busiest seat | 80.1 | 80.6 |
+| `production::distribute` | 54.6 | **42.8** |
+| `LegalActions::count` | 11.0 | 10.4 |
+| static topology tables (bytes) | 4384 | **3232** |
+
+`distribute` used to run its payout pass over all five resources. A roll turns
+at most two hexes, so at most two resources are ever owed; it now carries a mask
+of what actually came out and iterates that, with `owed` transposed to
+`[resource][player]` so each pass reads four adjacent bytes instead of striding.
+
+The static-table figure fell because `EDGE_ADJACENT` was dropped: it is one OR
+away from `INTERSECTION_EDGE_MASK` and is now a `const fn`, which folds at every
+call site exactly as the array did. No runtime effect — it is 1152 bytes of the
+same fact held in a second place.
 
 The copy figure is what makes the no-undo decision hold: search can copy at
 every node instead of maintaining unmake logic. It is measured through two

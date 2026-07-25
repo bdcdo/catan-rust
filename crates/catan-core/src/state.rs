@@ -42,12 +42,40 @@ pub enum Phase {
 
 pub const N_PHASES: usize = 13;
 
+/// Short names, indexed by [`Phase::index`]. Kept next to the enum so that
+/// reordering the variants and forgetting the names is a diff on one screen
+/// rather than a silent mislabel in another crate.
+pub const PHASE_NAMES: [&str; N_PHASES] = [
+    "setup_settle",
+    "setup_road",
+    "roll",
+    "discard",
+    "move_robber",
+    "steal",
+    "main",
+    "road_bld_1",
+    "road_bld_2",
+    "yop_1",
+    "yop_2",
+    "monopoly",
+    "game_over",
+];
+
 impl Phase {
     #[inline]
     pub const fn index(self) -> usize {
         self as usize
     }
+
+    #[inline]
+    pub const fn name(self) -> &'static str {
+        PHASE_NAMES[self.index()]
+    }
 }
+
+// `GameOver` is the last variant, so this pins the table to the enum: adding a
+// phase without extending N_PHASES and the names breaks the build.
+const _: () = assert!(Phase::GameOver.index() + 1 == N_PHASES);
 
 /// Bits in [`GameState::turn_flags`].
 pub mod flags {
@@ -316,11 +344,15 @@ impl GameState {
     }
 
     /// Total victory points, recomputed from components rather than tracked as
-    /// six separate deltas: five adds, and much harder to get wrong.
+    /// six separate deltas: four adds, and much harder to get wrong.
     pub fn recompute_vps(&self, p: usize) -> u8 {
         let ps = &self.players[p];
+        // A victory-point card is never *played*, so it is only ever in `devs`
+        // — `devs_played[VICTORY_POINT]` is structurally zero and adding it
+        // would be a term that can never contribute.
+        debug_assert_eq!(ps.devs_played[VICTORY_POINT as usize], 0);
         let mut vps = ps.settlements.count_ones() as u8 + 2 * ps.cities.count_ones() as u8;
-        vps += ps.devs_played[VICTORY_POINT as usize] + ps.devs[VICTORY_POINT as usize];
+        vps += ps.devs[VICTORY_POINT as usize];
         if self.largest_army == p as u8 {
             vps += 2;
         }
@@ -399,12 +431,8 @@ impl GameState {
 mod tests {
     use super::*;
 
-    #[test]
-    fn state_fits_the_budget() {
-        assert_eq!(size_of::<PlayerState>(), 64);
-        assert_eq!(size_of::<GameState>(), 304);
-        assert!(size_of::<GameState>() <= 320, "the M0 gate");
-    }
+    // The M0 size gate is not a test: the `const _` block above makes it a
+    // compile error, so a runtime assertion here could never fire.
 
     #[test]
     fn turn_order_is_a_snake_through_setup_then_plain() {

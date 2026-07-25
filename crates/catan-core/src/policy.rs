@@ -16,9 +16,9 @@ pub trait Policy {
     fn choose(&mut self, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32;
 }
 
-/// One policy per seat. Implemented for homogeneous arrays and for a
-/// four-tuple, so a mixed A/B match monomorphises just as well as a uniform
-/// one.
+/// One policy per seat. Implemented for a homogeneous array; a mixed A/B match
+/// wants an impl over a tuple of four distinct policies, which is a few lines
+/// and belongs with the first caller that needs it.
 pub trait Policies {
     fn choose(&mut self, seat: u8, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32;
 }
@@ -27,18 +27,6 @@ impl<P: Policy> Policies for [P; N_PLAYERS] {
     #[inline]
     fn choose(&mut self, seat: u8, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32 {
         self[seat as usize].choose(s, board, la, n)
-    }
-}
-
-impl<A: Policy, B: Policy, C: Policy, D: Policy> Policies for (A, B, C, D) {
-    #[inline]
-    fn choose(&mut self, seat: u8, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32 {
-        match seat {
-            0 => self.0.choose(s, board, la, n),
-            1 => self.1.choose(s, board, la, n),
-            2 => self.2.choose(s, board, la, n),
-            _ => self.3.choose(s, board, la, n),
-        }
     }
 }
 
@@ -72,17 +60,5 @@ impl Policy for RandomPolicy {
     #[inline]
     fn choose(&mut self, _s: &GameState, _board: &Board, _la: &LegalActions, n: u32) -> u32 {
         crate::rng::below(&mut self.rng, n)
-    }
-}
-
-/// Always takes the first legal action in canonical order. Useful as a fixed
-/// reference opponent and for deterministic regression positions.
-#[derive(Clone, Default)]
-pub struct FirstPolicy;
-
-impl Policy for FirstPolicy {
-    #[inline]
-    fn choose(&mut self, _s: &GameState, _board: &Board, _la: &LegalActions, _n: u32) -> u32 {
-        0
     }
 }

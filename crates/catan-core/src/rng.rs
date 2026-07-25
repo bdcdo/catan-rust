@@ -124,6 +124,39 @@ mod tests {
         }
     }
 
+    /// The reason `below` is allowed to be the biased-but-cheap one: at the
+    /// values this engine uses, its output is indistinguishable from the
+    /// rejection-sampled version. This is the test `below_unbiased` exists for.
+    #[test]
+    fn below_is_indistinguishable_from_the_unbiased_reduction() {
+        const N: u32 = 200_000;
+        // 6 is the die; 19 and 37 are around the largest action counts seen.
+        for n in [6u32, 19, 37] {
+            let mut fast = seed_state(3);
+            let mut exact = seed_state(3);
+            let mut hist_fast = vec![0u32; n as usize];
+            let mut hist_exact = vec![0u32; n as usize];
+            for _ in 0..N {
+                hist_fast[below(&mut fast, n) as usize] += 1;
+                hist_exact[below_unbiased(&mut exact, n) as usize] += 1;
+            }
+            let expect = N as f64 / n as f64;
+            // Four sigma of a binomial with p = 1/n, plus a floor for small n.
+            let tol = 4.0 * expect.sqrt() + 20.0;
+            for v in 0..n as usize {
+                assert!(
+                    (hist_fast[v] as f64 - expect).abs() < tol,
+                    "below({n}) is not uniform at {v}: {} vs {expect:.0}",
+                    hist_fast[v]
+                );
+                assert!(
+                    (hist_exact[v] as f64 - expect).abs() < tol,
+                    "below_unbiased({n}) is not uniform at {v}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn two_dice_are_triangular() {
         // 100k rolls is enough to see the shape without being a slow test.

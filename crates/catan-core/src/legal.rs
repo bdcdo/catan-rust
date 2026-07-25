@@ -234,10 +234,7 @@ mod tests {
     use super::*;
     use crate::rng::{next_u32, seed_state};
 
-    #[test]
-    fn size_is_fixed() {
-        assert_eq!(size_of::<LegalActions>(), 48);
-    }
+    // Size is pinned by the `const _` above, so it cannot be a test.
 
     #[test]
     fn pdep_and_portable_agree() {

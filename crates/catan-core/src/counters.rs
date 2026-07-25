@@ -1,7 +1,7 @@
 //! Debug-only instrumentation for the legality-check ratio.
 //!
 //! The bound this exists to enforce is in the README: a `generate` call may
-//! evaluate at most `2 * n_legal_actions + 16` predicates. The one prior Rust
+//! evaluate at most `2 * n_legal_actions + CHECK_SLACK` predicates. The one prior Rust
 //! port we measured did 362 checks for 4.3 legal actions and nobody noticed for
 //! years, because nothing was counting.
 //!

@@ -150,7 +150,10 @@ pub const PHASE_KINDS: [u32; crate::state::N_PHASES] = {
     t[Phase::Roll as usize] = bit(K_ROLL) | bit(K_PLAY_KNIGHT);
     t[Phase::Discard as usize] = bit(K_DISCARD);
     t[Phase::MoveRobber as usize] = bit(K_MOVE_ROBBER);
-    t[Phase::Steal as usize] = bit(K_STEAL_FROM) | bit(K_SKIP);
+    // No `K_SKIP`: with no target to steal from, `apply` leaves `MoveRobber`
+    // for `Main` or `Roll` directly, so `Steal` is only ever entered when at
+    // least one target exists.
+    t[Phase::Steal as usize] = bit(K_STEAL_FROM);
     t[Phase::Main as usize] = bit(K_BUILD_SETTLEMENT)
         | bit(K_BUILD_CITY)
         | bit(K_BUILD_ROAD)

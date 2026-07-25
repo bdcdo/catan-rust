@@ -26,6 +26,16 @@ pub const N_PORTS: usize = 9;
 /// Sentinel for an absent entry in the fixed-width adjacency arrays.
 pub const NONE: u8 = 255;
 
+/// Edges sharing an endpoint with `e`, excluding `e` itself.
+///
+/// Derived rather than stored: it is one OR away from `intersection_edge_mask`,
+/// and storing it would put 1152 bytes of the same fact in a second place. It
+/// constant-folds at every call site just as an array lookup would.
+pub const fn edge_adjacent(t: &Tables, e: usize) -> u128 {
+    let (a, b) = t.edge_ends[e];
+    (t.intersection_edge_mask[a as usize] | t.intersection_edge_mask[b as usize]) & !(1u128 << e)
+}
+
 /// Every structural table for the standard board. Nothing here depends on which
 /// resource or number token lands where; that is [`crate::board::Board`].
 pub struct Tables {
@@ -45,16 +55,13 @@ pub struct Tables {
     pub intersection_edges: [[u8; 3]; N_INTERSECTIONS],
     pub intersection_degree: [u8; N_INTERSECTIONS],
     /// Same as `intersection_edges` as a bitmask. The workhorse of the road
-    /// frontier recompute, and it makes `edge_adjacent` a one-liner.
+    /// frontier recompute and of the longest-road DFS.
     pub intersection_edge_mask: [u128; N_INTERSECTIONS],
     /// Endpoints of each edge, `(min, max)`, sorted lexicographically.
     pub edge_ends: [(u8, u8); N_EDGES],
     /// `bit(a) | bit(b)` — keeps each player's `road_ends` incremental with a
     /// single OR per road built.
     pub edge_end_mask: [u64; N_EDGES],
-    /// Edges sharing an endpoint with each edge, excluding itself. Used by the
-    /// longest-road DFS.
-    pub edge_adjacent: [u128; N_EDGES],
     /// The 30 coastal edges (those belonging to exactly one hex).
     pub boundary_edges: u128,
     /// The same 30 edges in walk order around the coastline, starting from the
@@ -266,16 +273,6 @@ pub const fn build() -> Tables {
         e += 1;
     }
 
-    let mut edge_adjacent = [0u128; N_EDGES];
-    let mut e = 0;
-    while e < N_EDGES {
-        let (a, b) = edge_ends[e];
-        edge_adjacent[e] = (intersection_edge_mask[a as usize]
-            | intersection_edge_mask[b as usize])
-            & !(1u128 << e);
-        e += 1;
-    }
-
     // ---- walk the coastline ------------------------------------------------
     // Deterministic start: the lowest-numbered boundary edge, walking toward
     // its higher-numbered endpoint. Nothing depends on which way round this
@@ -324,7 +321,6 @@ pub const fn build() -> Tables {
         intersection_edge_mask,
         edge_ends,
         edge_end_mask,
-        edge_adjacent,
         boundary_edges,
         coastline,
         hex_coords,
@@ -414,13 +410,13 @@ pub const fn validate(t: &Tables) {
             "edge_end_mask must agree with edge_ends"
         );
         assert!(
-            t.edge_adjacent[e] & (1u128 << e) == 0,
+            edge_adjacent(t, e) & (1u128 << e) == 0,
             "an edge is not adjacent to itself"
         );
         let expect =
             t.intersection_degree[a as usize] as u32 + t.intersection_degree[b as usize] as u32 - 2;
         assert!(
-            t.edge_adjacent[e].count_ones() == expect,
+            edge_adjacent(t, e).count_ones() == expect,
             "adjacent edge count must be deg(a) + deg(b) - 2"
         );
         if e > 0 {
@@ -438,8 +434,8 @@ pub const fn validate(t: &Tables) {
     while a < N_EDGES {
         let mut b = 0;
         while b < N_EDGES {
-            let ab = t.edge_adjacent[a] & (1u128 << b) != 0;
-            let ba = t.edge_adjacent[b] & (1u128 << a) != 0;
+            let ab = edge_adjacent(t, a) & (1u128 << b) != 0;
+            let ba = edge_adjacent(t, b) & (1u128 << a) != 0;
             assert!(ab == ba, "edge adjacency must be symmetric");
             b += 1;
         }

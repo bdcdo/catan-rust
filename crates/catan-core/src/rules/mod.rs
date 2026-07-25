@@ -196,6 +196,23 @@ fn generate_inner(s: &GameState) -> LegalActions {
 /// `GameState`.
 #[inline]
 fn maritime_trades(s: &GameState, me: &crate::state::PlayerState) -> u32 {
+    // Cost gate first, like every other category: find the resources the player
+    // can actually give away before asking the bank anything. A player who
+    // cannot trade at all — every early-game hand — pays zero bank checks
+    // instead of five.
+    let mut givers = 0u32;
+    for give in 0..N_RESOURCES {
+        // The `!= 0` is not redundant with the rate test: it short-circuits the
+        // instrumented `trade_rate` call for an empty stack, which is most of
+        // them for most of the game.
+        if me.hand[give] != 0 && me.hand[give] >= me.trade_rate(give as u8) {
+            givers |= 1 << give;
+        }
+    }
+    if givers == 0 {
+        return 0;
+    }
+
     // Whether the bank can supply a resource does not depend on what is being
     // given away, so it is scanned once rather than once per (give, get) pair.
     // Checking it inside the inner loop cost 20 checks instead of 5, and the
@@ -208,14 +225,10 @@ fn maritime_trades(s: &GameState, me: &crate::state::PlayerState) -> u32 {
     }
 
     let mut out = 0u32;
-    for give in 0..N_RESOURCES {
-        if me.hand[give] == 0 {
-            continue;
-        }
-        let rate = me.trade_rate(give as u8);
-        if me.hand[give] < rate {
-            continue;
-        }
+    let mut rest = givers;
+    while rest != 0 {
+        let give = rest.trailing_zeros() as usize;
+        rest &= rest - 1;
         // Trading a resource for itself is never legal.
         out |= (available & !(1 << give)) << (give * N_RESOURCES);
     }
@@ -225,6 +238,33 @@ fn maritime_trades(s: &GameState, me: &crate::state::PlayerState) -> u32 {
 // ---------------------------------------------------------------------------
 // Transition
 // ---------------------------------------------------------------------------
+
+/// Action kinds after which the score can differ from what it was before.
+///
+/// Everything else — rolling, trading, discarding, moving the robber, stealing,
+/// monopoly, year of plenty, skipping — moves resources or the phase around and
+/// cannot touch a single victory point. Roll alone is about a third of all
+/// decisions (966 decisions over 315.7 turns), so gating on this is worth the
+/// one branch it costs.
+///
+/// `END_TURN` is in the list not because it scores but because it changes the
+/// turn owner, and only the turn owner can win.
+///
+/// A missing entry here does not produce a subtly wrong game: the property test
+/// re-derives every player's total at every decision of every game
+/// (`vps stale for {p}` in `tests/proptest_rules.rs`), so it fails loudly.
+#[inline]
+const fn changes_score(kind: u8) -> bool {
+    matches!(
+        kind,
+        K_BUILD_SETTLEMENT      // settlements, and possibly cuts a rival's road
+            | K_BUILD_CITY      // +1
+            | K_BUILD_ROAD      // longest road
+            | K_BUY_DEV         // the card drawn may be a victory point
+            | K_PLAY_KNIGHT     // largest army
+            | K_END_TURN // a new owner, who may already be on ten
+    )
+}
 
 /// Apply `a`, which must be legal in the current position.
 pub fn apply(s: &mut GameState, board: &Board, a: Action) {
@@ -419,7 +459,9 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
         Phase::GameOver => debug_assert!(false, "an action was applied after the game ended"),
     }
 
-    victory::refresh(s);
+    if changes_score(a.kind()) {
+        victory::refresh(s);
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -153,21 +153,27 @@ mod tests {
         (m, ends)
     }
 
-    /// A path of `n` edges walking outward from vertex 0, for building test
-    /// shapes without hand-picking edge ids.
-    fn straight_path(n: usize) -> Vec<u8> {
-        let mut used_v = 1u64;
+    /// Walk `n` edges outward from vertex `start`, never revisiting a vertex —
+    /// for building test shapes without hand-picking edge ids.
+    ///
+    /// Byte-for-byte the same helper as in `tests/golden_positions.rs`. It is
+    /// duplicated rather than shared because an integration test cannot see a
+    /// `#[cfg(test)]` item, and the alternative — exporting test scaffolding
+    /// from the public API — is worse than twenty repeated lines. Keep them in
+    /// step.
+    fn straight_path(start: u8, n: usize) -> Vec<u8> {
+        let mut used = 1u64 << start;
         let mut out = Vec::new();
-        let mut v = 0u8;
+        let mut v = start;
         'outer: for _ in 0..n {
             let mut incident = INTERSECTION_EDGE_MASK[v as usize];
             while incident != 0 {
                 let e = incident.trailing_zeros() as u8;
                 incident &= incident - 1;
                 let w = other_end(e, v);
-                if used_v & (1u64 << w) == 0 {
+                if used & (1u64 << w) == 0 {
                     out.push(e);
-                    used_v |= 1u64 << w;
+                    used |= 1u64 << w;
                     v = w;
                     continue 'outer;
                 }
@@ -185,7 +191,7 @@ mod tests {
     #[test]
     fn a_straight_run_measures_its_length() {
         for n in 1..=8usize {
-            let path = straight_path(n);
+            let path = straight_path(0, n);
             assert_eq!(path.len(), n, "could not lay a path of {n}");
             let (m, ends) = roads(&path);
             assert_eq!(longest_road(m, ends, 0), n as u8);
@@ -198,7 +204,7 @@ mod tests {
         // a path can only use one arm of the fork, so the answer depends on
         // where the spur landed — assert against an exhaustive reference rather
         // than a guessed number.
-        let trunk = straight_path(5);
+        let trunk = straight_path(0, 5);
         let (m, ends) = roads(&trunk);
         let spur = (0..N_EDGES as u8)
             .find(|&e| m & (1u128 << e) == 0 && EDGE_END_MASK[e as usize] & ends != 0)
@@ -221,7 +227,7 @@ mod tests {
 
     #[test]
     fn an_enemy_settlement_splits_the_road() {
-        let path = straight_path(6);
+        let path = straight_path(0, 6);
         let (m, ends) = roads(&path);
         assert_eq!(longest_road(m, ends, 0), 6);
 

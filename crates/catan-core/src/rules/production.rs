@@ -10,7 +10,15 @@ use crate::topology::HEX_INTERSECTIONS;
 pub fn distribute(s: &mut GameState, board: &Board, roll: u8) {
     debug_assert!((2..=12).contains(&roll) && roll != 7);
 
-    let mut owed = [[0u8; N_RESOURCES]; N_PLAYERS];
+    // Indexed `[resource][player]`, not the other way round, so the payout pass
+    // reads four adjacent bytes per resource instead of striding across the
+    // array.
+    let mut owed = [[0u8; N_PLAYERS]; N_RESOURCES];
+    // Resources anyone is owed at all. One bit per producing hex at most, so at
+    // most two on a standard board — which is the point: the payout pass runs
+    // over the resources that actually came out, not over all five.
+    let mut produced = 0u32;
+
     let len = board.roll_len[roll as usize] as usize;
     for slot in 0..len {
         let (hex, res) = board.roll_hexes[roll as usize][slot];
@@ -19,22 +27,30 @@ pub fn distribute(s: &mut GameState, board: &Board, roll: u8) {
             continue;
         }
         let corners = HEX_INTERSECTIONS[hex as usize];
+        let row = &mut owed[res as usize];
+        let mut any = 0u32;
         for (p, ps) in s.players.iter().enumerate() {
             let n =
                 (corners & ps.settlements).count_ones() + 2 * (corners & ps.cities).count_ones();
-            owed[p][res as usize] += n as u8;
+            row[p] += n as u8;
+            any |= n;
+        }
+        if any != 0 {
+            produced |= 1 << res;
         }
     }
 
-    for r in 0..N_RESOURCES {
-        let total: u32 = owed.iter().map(|o| o[r] as u32).sum();
-        if total == 0 {
-            continue;
-        }
+    let mut rest = produced;
+    while rest != 0 {
+        let r = rest.trailing_zeros() as usize;
+        rest &= rest - 1;
+        let row = owed[r];
+
+        let total: u32 = row.iter().map(|&n| n as u32).sum();
         let stock = s.bank[r] as u32;
         if total <= stock {
-            for (p, o) in owed.iter().enumerate() {
-                s.players[p].hand[r] += o[r];
+            for (p, &n) in row.iter().enumerate() {
+                s.players[p].hand[r] += n;
             }
             s.bank[r] -= total as u8;
             continue;
@@ -43,9 +59,9 @@ pub fn distribute(s: &mut GameState, board: &Board, roll: u8) {
         // player is owed this resource, nobody gets any; if exactly one is, they
         // take whatever is left. This is a top-three differential-test failure
         // mode, so it gets its own golden test.
-        let claimants = owed.iter().filter(|o| o[r] > 0).count();
+        let claimants = row.iter().filter(|&&n| n > 0).count();
         if claimants == 1 {
-            let p = owed.iter().position(|o| o[r] > 0).unwrap();
+            let p = row.iter().position(|&n| n > 0).unwrap();
             s.players[p].hand[r] += stock as u8;
             s.bank[r] = 0;
         }
