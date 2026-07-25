@@ -16,47 +16,125 @@ internally interleaved, so the before/after *within* a section is real.
 
 | section | machine | what it is |
 |---|---|---|
-| [where it stands today](#where-it-stands-today) | Xeon 2.10 GHz | this commit |
+| [where it stands today](#where-it-stands-today) and [the M3 decision model](#the-m3-decision-model-changed-the-denominators) | Xeon 2.80 GHz, 4 cores | this commit, against its parent |
 | [M2 gate](#m2-gate) through [`pdep`](#pdep-and-why-target-cpunative-is-banned) | Xeon 2.80 GHz (avx2 + bmi2) | **M2**, the state at the gate, against **after review**, the pass that gated the victory-point refresh and narrowed the production payout |
-| [after the review pass](#after-the-review-pass) onward | Xeon 2.10 GHz | the end-of-turn refresh, and everything since |
+| [after the review pass](#after-the-review-pass) onward | Xeon 2.10 GHz | the end-of-turn refresh, and everything up to the M3 model |
 
 The two historical sessions predate the split of `decisions` into `actions`
 (every applied action, the engine-work denominator) and `decisions` (positions a
 search would branch at). What they measured is `actions`, and their tables say
 so; only [where it stands today](#where-it-stands-today) reports both.
 
+**Everything before the M3 decision model is denominated in the old model.**
+`actions/game` went 960.7 → 1180.5 and `turns/game` 313.3 → 360.2 when the
+discard and the trade rate went back to the player, so any games/s figure above
+that line is measuring shorter games as well as a different engine. Compare
+`actions/s` across that divide, never `games/s`.
+
 Most builds described here play **byte-identical games** — same `actions/game`,
-same `turns/game`, same per-seat win rates. Exactly two do not, and both say so
-where they appear: not consulting the policy in a forced position shortens the
-policy's random stream, and the double-discard fix is a rules change. Outside
-those two, a performance change that moves `actions/game` has moved a rule and
-is a bug.
+same `turns/game`, same per-seat win rates. Three do not, and each says so where
+it appears: not consulting the policy in a forced position shortens the policy's
+random stream, the double-discard fix is a rules change, and so is the M3
+decision model. Outside those, a performance change that moves `actions/game`
+has moved a rule and is a bug.
 
 ## Where it stands today
 
-Measured at this commit, on one core of an Intel Xeon at 2.10 GHz — the second
-of the two machines below. Reproduce with `catan-cli playout --games 20000
---seed 1`.
+Measured at this commit, on one core of an Intel Xeon at 2.80 GHz — a third
+machine, not either of the two below. Reproduce with `catan-cli playout --games
+20000 --seed 1`.
 
 | | measured | target | Catanatron (Python) |
 |---|---:|---:|---:|
-| random games/s | **13 012** | 2000 | 26.2 |
-| actions/s | **12.50 M** | — | — |
-| decisions/s | **5.00 M** | — | — |
-| actions/game | 960.7 | — | — |
-| decisions/game | 384.5 | — | — |
-| turns/game | 313.3 | — | ~334 |
-
-`turns/game` is the sanity check, not a performance figure: it lands close to
-Catanatron's published number for random agents, which is weak but real evidence
-that the rules agree. It is also the one figure that survives changes to the
-decision model, because it is counted from `s.turn`.
+| random games/s | **8268** | 2000 | 26.2 |
+| actions/s | **9.76 M** | — | — |
+| decisions/s | **4.20 M** | — | — |
+| actions/game | 1180.5 | — | — |
+| decisions/game | 508.2 | — | — |
+| turns/game | 360.2 | — | ~334 |
 
 `actions/game` is the hidden variable behind games/s — a rules bug that
 lengthens games looks exactly like a performance regression, and the two want
 different diagnoses. Read it first when the gate fails, and read `actions`
 rather than `decisions`: eliding forced positions moves `decisions/game` without
 a rule having moved, which is why the gate's rules-bug band is on actions.
+
+`turns/game` is the sanity check rather than a performance figure, and it is the
+one figure counted from `s.turn` rather than from anything the decision model
+touches. It used to sit at 313.3 against Catanatron's published ~334 for random
+agents. It is now 360.2, on the other side, and the next section is why — the
+short version is that the engine used to play a small part of every player's
+turn for them.
+
+## The M3 decision model changed the denominators
+
+Two rules changes landed together: the discard became one action per card chosen
+by the player, and maritime trade started emitting every rate the player holds
+rather than only the best. Both are argued in [docs/M3-adapter.md](docs/M3-adapter.md).
+Both change games on purpose, so they were measured one at a time, 20 000 games
+at seed 1 on the same machine in the same session:
+
+| | parent | + per-card discard | + all trade rates |
+|---|---:|---:|---:|
+| actions/game | 960.7 | 1149.8 | **1180.5** |
+| decisions/game | 384.5 | 503.9 | **508.2** |
+| turns/game | 313.3 | 348.2 | **360.2** |
+
+**The discard accounts for four fifths of the move in game length**, and it is
+not a rules bug. `choose_discard` took cards off the largest stack, which
+preserves hand diversity — and a random bot needs one of each to afford a
+settlement. The engine was quietly playing that part of every turn competently
+on the policy's behalf. Removing it makes a random bot actually random, so it
+wins more slowly, so games run longer. The middle column is the price of the
+engine no longer playing for the player.
+
+The trade widening adds the remaining 12 turns for a related reason: a uniform
+policy over three times as many trade actions trades three times as often, at
+worse rates. That has a consequence for #6 rather than for this file — our
+random bot is no longer Catanatron's random bot, and the KS comparison has to
+account for it.
+
+Engine work itself barely moved. Five interleaved 50 000-game runs of each
+build, alternating:
+
+| | parent | this commit |
+|---|---:|---:|
+| actions/s, mean | 10.16 M | **9.90 M** |
+| range | 10.07–10.28 M | 9.67–10.10 M |
+
+**−2.6%**, with every round favouring the parent and the two ranges touching at
+one point. Both causes are structural and expected: `generate` composes three
+rate masks in `Phase::Main` where it composed one, and `LegalActions` went from
+48 to 64 bytes, which every action now zeroes and copies. Neither is worth
+chasing — this is the cost of two categories getting bigger, not of a slow path.
+
+Note what *cannot* be read off this: `games/s` fell 10 600 → 8268, which is 22%,
+and almost all of it is the 23% more actions each game now takes. That is the
+exact confusion `actions/game` exists to prevent, on the one commit where the
+denominator legitimately moved.
+
+### Where the positions are now
+
+20 000 games at seed 1, printed by `catan-cli playout` — a number in a document
+that nothing can regenerate is a number nobody can check:
+
+| phase | actions | share | decisions | share | of which forced |
+|---|---:|---:|---:|---:|---:|
+| main | 11 617 418 | 49.2% | 5 779 658 | 56.9% | 50.3% |
+| roll | 7 280 860 | 30.8% | 433 747 | 4.3% | **94.0%** |
+| discard | 1 991 389 | 8.4% | 1 937 153 | 19.1% | 2.7% |
+| move robber | 1 403 500 | 5.9% | 1 403 500 | 13.8% | 0% |
+| steal | 837 218 | 3.5% | 134 325 | 1.3% | 84.0% |
+| setup | 320 000 | 1.4% | 320 000 | 3.1% | 0% |
+| dev-card phases | 159 548 | 0.7% | 154 933 | 1.5% | 2.9% |
+| **all** | **23 609 933** | 100% | **10 163 316** | 100% | **57.0%** |
+
+Discard is the row that moved, from 2.1% of actions to 8.4%, and from a
+placeholder to the second-largest source of real decisions. 2.7% of discards are
+forced, which is a player down to one resource with cards still owed.
+
+The forced share overall fell 60.0% → 57.0% for the same reason: the new
+positions are mostly genuine choices.
 
 ## M2 gate
 
@@ -310,9 +388,14 @@ selection and backprop traversal. That is where it pays, and a playout has no
 node to save.
 
 `Discard` shows 0% forced despite always having exactly one legal action. That
-is the deliberate carve-out in `sim::is_decision`: which cards go is decided
-inside `apply`, and counting the position as forced would hide that M3 has to
-turn it into a real choice.
+was the deliberate carve-out in `sim::is_decision`: which cards go was decided
+inside `apply`, and counting the position as forced would have hidden that M3
+had to turn it into a real choice.
+
+> **Superseded.** M3 did turn it into a real choice — one action per card — so
+> the carve-out is gone and `is_decision` is uniform again. In the current
+> model `discard` is 8.4% of actions and 19.1% of decisions, and 2.7% of its
+> positions are forced, which is the player having a single resource left.
 
 The lesson for the next candidate: a change that removes *decisions* is a
 modelling change until a measurement says otherwise. Only a change that removes

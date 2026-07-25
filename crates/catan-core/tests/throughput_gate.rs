@@ -65,11 +65,18 @@ fn m2_throughput_gate() {
     // Actions, not decisions: eliding forced states moves decisions/game
     // without a single rule changing, so it is the wrong thing to hang a
     // rules-bug detector on.
+    //
+    // The band is deliberately narrow. A 10x window admits a substantial rules
+    // regression without complaint, which makes the check decorative. This one
+    // is +/- 25% around the measured 1192 at this seed, wide enough for a
+    // different runner and a different action count to be irrelevant and narrow
+    // enough that the discard model changing again would trip it.
     let apg = stats.actions_per_game();
     assert!(
-        (300.0..3000.0).contains(&apg),
-        "actions/game is {apg:.0}, which points at a rules bug rather than a \
-         performance problem -- diagnose game length first"
+        (900.0..1500.0).contains(&apg),
+        "actions/game is {apg:.0}, outside the band anchored at 1192. That \
+         points at a rules bug rather than a performance problem -- diagnose \
+         game length first"
     );
 
     assert!(
