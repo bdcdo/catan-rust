@@ -178,8 +178,44 @@ impl PlayerState {
         }
     }
 
-    /// Maritime exchange rate for giving away `r`: 2 with the matching 2:1
-    /// port, else 3 with a generic port, else 4.
+    /// Whether this player may give away `rate` cards of `r` for one card back.
+    ///
+    /// Note that the rates a player holds are **not** an interval: a 2:1 wood
+    /// port without a generic port allows 2 and 4 and not 3. Everybody always
+    /// holds 4:1.
+    ///
+    /// Not instrumented — generation goes through [`trade_rates`], and this is
+    /// the shared definition behind it, the `apply` assertion and the reference
+    /// filter.
+    #[inline]
+    pub fn holds_rate(&self, r: u8, rate: u8) -> bool {
+        match rate {
+            4 => true,
+            3 => self.ports & crate::board::PORT_BIT_GENERIC != 0,
+            2 => self.ports & (1 << r) != 0,
+            _ => false,
+        }
+    }
+
+    /// Every maritime rate this player may pay for `r`, as a mask over
+    /// `action::rate_index`.
+    #[inline]
+    pub fn trade_rates(&self, r: u8) -> u32 {
+        crate::counters::bump(1);
+        let mut m = 0;
+        for i in 0..N_TRADE_RATES {
+            if self.holds_rate(r, crate::action::rate_of_index(i as u8)) {
+                m |= 1 << i;
+            }
+        }
+        m
+    }
+
+    /// The cheapest rate for giving away `r`: 2 with the matching 2:1 port,
+    /// else 3 with a generic port, else 4.
+    ///
+    /// The best rate is not the only legal one — see [`trade_rates`]. This is
+    /// kept for evaluation and reporting, not for generation.
     #[inline]
     pub fn trade_rate(&self, r: u8) -> u8 {
         crate::counters::bump(1);
@@ -217,6 +253,19 @@ pub struct GameState {
     /// The player who must act. Equal to `turn_owner(turn)` in every phase
     /// except [`Phase::Discard`].
     pub current: u8,
+    /// Cards `current` still has to give up. Non-zero exactly in
+    /// [`Phase::Discard`].
+    ///
+    /// A counter is unavoidable once the player picks the cards one at a time:
+    /// "how many are due" stops being a function of the hand. A hand of nine
+    /// owes four, and after one card is gone `floor(8 / 2)` is still four, so
+    /// re-deriving it would take five.
+    ///
+    /// One byte, not four. Only one player discards at a time, and nothing
+    /// moves another player's hand between the roll and their turn to discard,
+    /// so each seat's count is exact when it is computed on entry. It also
+    /// costs nothing: `GameState` had exactly one byte of tail padding.
+    pub discard_owed: u8,
     pub phase: Phase,
     pub largest_army: u8,
     pub longest_road_holder: u8,
@@ -269,6 +318,7 @@ impl GameState {
             bought_this_turn: [0; N_DEV_KINDS],
             robber: board.desert,
             current: 0,
+            discard_owed: 0,
             phase: Phase::SetupSettlement,
             largest_army: NO_HOLDER,
             longest_road_holder: NO_HOLDER,
@@ -422,7 +472,7 @@ impl GameState {
             self.longest_road_holder,
             self.turn_flags,
         ]));
-        mix(self.turn as u64);
+        mix(((self.discard_owed as u64) << 16) | self.turn as u64);
         h
     }
 }

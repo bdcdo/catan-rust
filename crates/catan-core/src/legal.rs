@@ -1,8 +1,11 @@
-//! The legal action set: six bitmasks, no allocation, 48 bytes.
+//! The legal action set: six bitmasks, no allocation, 64 bytes.
 //!
 //! Generation is in `rules::generate`. This file is the container and the
 //! indexing scheme: how a set of masks turns into a count, and how the k-th
 //! action is selected without materialising a list.
+//!
+//! It is deliberately *not* part of `GameState`, which is what makes widening a
+//! category here cheap: it lives on the stack for the length of one action.
 
 use crate::action::*;
 use crate::cards::N_RESOURCES;
@@ -16,14 +19,20 @@ pub mod flag {
     pub const PLAY_ROAD_BUILDING: u32 = 4;
     pub const PLAY_YEAR_OF_PLENTY: u32 = 5;
     pub const PLAY_MONOPOLY: u32 = 6;
-    pub const DISCARD: u32 = 7;
-    /// Bits 8..=12: pick resource 0..=4.
-    pub const CHOOSE_RESOURCE: u32 = 8;
-    /// Bits 13..=16: steal from seat 0..=3.
-    pub const STEAL_FROM: u32 = 13;
-    pub const SKIP: u32 = 17;
-    pub const N_FLAGS: u32 = 18;
+    /// Bits 7..=11: give up one card of resource 0..=4.
+    pub const DISCARD_RESOURCE: u32 = 7;
+    /// Bits 12..=16: pick resource 0..=4.
+    pub const CHOOSE_RESOURCE: u32 = 12;
+    /// Bits 17..=20: steal from seat 0..=3.
+    pub const STEAL_FROM: u32 = 17;
+    pub const SKIP: u32 = 21;
+    pub const N_FLAGS: u32 = 22;
 }
+
+// Ten bits of `flags` are still free. A hole in the numbering would map to
+// `K_SKIP` through `FLAG_ACTION`'s default initialiser rather than failing, so
+// the round-trip test below is what actually guards this block.
+const _: () = assert!(flag::N_FLAGS <= 32);
 
 /// Flag bit index to the action it stands for.
 const FLAG_ACTION: [Action; flag::N_FLAGS as usize] = {
@@ -35,9 +44,9 @@ const FLAG_ACTION: [Action; flag::N_FLAGS as usize] = {
     t[flag::PLAY_ROAD_BUILDING as usize] = Action::new(K_PLAY_ROAD_BUILDING, 0);
     t[flag::PLAY_YEAR_OF_PLENTY as usize] = Action::new(K_PLAY_YEAR_OF_PLENTY, 0);
     t[flag::PLAY_MONOPOLY as usize] = Action::new(K_PLAY_MONOPOLY, 0);
-    t[flag::DISCARD as usize] = Action::new(K_DISCARD, 0);
     let mut r = 0u8;
     while (r as usize) < N_RESOURCES {
+        t[flag::DISCARD_RESOURCE as usize + r as usize] = Action::new(K_DISCARD, r);
         t[flag::CHOOSE_RESOURCE as usize + r as usize] = Action::new(K_CHOOSE_RESOURCE, r);
         r += 1;
     }
@@ -61,9 +70,16 @@ pub const fn flag_of(a: Action) -> Option<u32> {
         K_PLAY_ROAD_BUILDING => Some(flag::PLAY_ROAD_BUILDING),
         K_PLAY_YEAR_OF_PLENTY => Some(flag::PLAY_YEAR_OF_PLENTY),
         K_PLAY_MONOPOLY => Some(flag::PLAY_MONOPOLY),
-        K_DISCARD => Some(flag::DISCARD),
-        K_CHOOSE_RESOURCE => Some(flag::CHOOSE_RESOURCE + a.arg() as u32),
-        K_STEAL_FROM => Some(flag::STEAL_FROM + a.arg() as u32),
+        // The range guards are not decoration. `contains` is public and replay
+        // feeds it hand-built actions; without them a malformed `K_DISCARD(7)`
+        // would silently alias onto a `CHOOSE_RESOURCE` bit and answer `true`.
+        K_DISCARD if (a.arg() as usize) < N_RESOURCES => {
+            Some(flag::DISCARD_RESOURCE + a.arg() as u32)
+        }
+        K_CHOOSE_RESOURCE if (a.arg() as usize) < N_RESOURCES => {
+            Some(flag::CHOOSE_RESOURCE + a.arg() as u32)
+        }
+        K_STEAL_FROM if (a.arg() as usize) < N_PLAYERS => Some(flag::STEAL_FROM + a.arg() as u32),
         K_SKIP => Some(flag::SKIP),
         _ => None,
     }
@@ -84,13 +100,21 @@ pub struct LegalActions {
     pub roads: u128,
     /// Hexes the robber may move to; 19 bits.
     pub robber_hex: u32,
-    /// Bit `give * 5 + get` — always at the best rate the player's ports allow.
-    pub bank_trades: u32,
+    /// Bit `rate_index(rate) * 25 + give * 5 + get`; 75 bits.
+    ///
+    /// Every rate the player holds, not only the best one. Trading 4 wood for a
+    /// brick while holding a 3:1 port looks dominated and is not: it sheds one
+    /// more card, which can take a hand from eight to seven and skip a discard
+    /// on the next seven.
+    pub bank_trades: u128,
     /// See [`flag`].
     pub flags: u32,
 }
 
-const _: () = assert!(size_of::<LegalActions>() == 48);
+// 8 + 8 + 16 + 4 + 16 + 4 = 56 bytes of fields, and `u128` forces 16-byte
+// alignment, so the struct rounds to 64. It is on the stack for one action and
+// never inside `GameState`, so this is not the M0 budget.
+const _: () = assert!(size_of::<LegalActions>() == 64);
 
 /// Per-category populations of a [`LegalActions`], in canonical order:
 /// settlements, cities, roads, robber hexes, bank trades, flags.
@@ -187,10 +211,7 @@ impl LegalActions {
 
         let c = counts[4];
         if k < c {
-            return Action::new(
-                K_MARITIME_TRADE,
-                select_bit_u64(self.bank_trades as u64, k) as u8,
-            );
+            return Action::new(K_MARITIME_TRADE, select_bit_u128(self.bank_trades, k) as u8);
         }
         k -= c;
 
@@ -205,7 +226,7 @@ impl LegalActions {
             K_BUILD_CITY => self.cities & (1u64 << a.arg()) != 0,
             K_BUILD_ROAD => self.roads & (1u128 << a.arg()) != 0,
             K_MOVE_ROBBER => self.robber_hex & (1u32 << a.arg()) != 0,
-            K_MARITIME_TRADE => self.bank_trades & (1u32 << a.arg()) != 0,
+            K_MARITIME_TRADE => self.bank_trades & (1u128 << a.arg()) != 0,
             _ => match flag_of(a) {
                 Some(b) => self.flags & (1u32 << b) != 0,
                 None => false,
@@ -296,20 +317,25 @@ mod tests {
     }
 
     fn sample() -> LegalActions {
+        use crate::cards::{ORE, WOOD};
         LegalActions {
             settlements: (1 << 5) | (1 << 40),
             cities: 1 << 2,
             roads: (1u128 << 1) | (1u128 << 70),
             robber_hex: 1 << 18,
-            bank_trades: 1 << (crate::cards::WOOD * 5 + crate::cards::ORE),
+            // The same pair at two rates: they must enumerate as two distinct
+            // actions, best rate last, since `rate_index` puts 4:1 at index 0.
+            bank_trades: (1u128 << Action::trade(2, WOOD, ORE).arg())
+                | (1u128 << Action::trade(4, WOOD, ORE).arg()),
             flags: (1 << flag::END_TURN) | (1 << flag::SKIP),
         }
     }
 
     #[test]
     fn enumeration_follows_the_canonical_order() {
+        use crate::cards::{ORE, WOOD};
         let la = sample();
-        assert_eq!(la.count(), 9);
+        assert_eq!(la.count(), 10);
         assert_eq!(
             la.to_vec(),
             vec![
@@ -319,7 +345,8 @@ mod tests {
                 Action::new(K_BUILD_ROAD, 1),
                 Action::new(K_BUILD_ROAD, 70),
                 Action::new(K_MOVE_ROBBER, 18),
-                Action::trade(crate::cards::WOOD, crate::cards::ORE),
+                Action::trade(4, WOOD, ORE),
+                Action::trade(2, WOOD, ORE),
                 Action::new(K_END_TURN, 0),
                 Action::new(K_SKIP, 0),
             ]

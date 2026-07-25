@@ -98,13 +98,15 @@ pub struct Outcome {
 /// bulk of it: about a third of all actions, and forced whenever the owner has
 /// no playable development card.
 ///
-/// `Discard` is exempt even though it always has exactly one action. That is an
-/// artefact of the current model, not of the rules: which cards go is decided
-/// inside `apply` by `robber::choose_discard`, and eliding the state would hide
-/// that M3 has to turn it into a real choice.
+/// `Discard` used to be exempt from this rule, because which cards went was
+/// decided inside `apply` and counting the position as forced would have hidden
+/// that the player never got the choice. It is a genuine choice now — one action
+/// per card, one flag per resource still held — so the carve-out is gone and the
+/// rule is uniform again. A discard down to a single resource is forced like
+/// anything else.
 #[inline]
-fn is_decision(phase: Phase, n: u32) -> bool {
-    n > 1 || phase == Phase::Discard
+fn is_decision(n: u32) -> bool {
+    n > 1
 }
 
 /// Play one game to completion, recording into `stats`.
@@ -137,7 +139,7 @@ pub fn play_game<P: Policies>(
         debug_assert!(n > 0, "no legal action in {:?}", s.phase);
 
         stats.phase_actions[s.phase.index()] += 1;
-        let k = if is_decision(s.phase, n) {
+        let k = if is_decision(n) {
             stats.phase_decisions[s.phase.index()] += 1;
             decisions += 1;
             // Nothing to choose means nothing to ask. Outside the policy so it

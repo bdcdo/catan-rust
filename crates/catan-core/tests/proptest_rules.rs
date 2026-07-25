@@ -74,14 +74,24 @@ fn ports_ref(s: &GameState, board: &Board, p: usize) -> u8 {
     out
 }
 
-fn rate_ref(ports: u8, r: usize) -> u8 {
-    if ports & (1 << r) != 0 {
-        2
-    } else if ports & (1 << catan_core::board::GENERIC_PORT) != 0 {
-        3
-    } else {
-        4
+/// Every maritime rate `ports` allows for giving away `r`.
+///
+/// Derived from the port bits rather than from `PlayerState::trade_rates`, so
+/// the two can disagree. That matters more here than in most of this file: the
+/// engine used to emit only the best rate and this reference mirrored the
+/// choice, so a divergence in the *rule* was invisible to the property.
+///
+/// Not an interval — a 2:1 port for `r` with no generic port allows 2 and 4 and
+/// not 3.
+fn rates_ref(ports: u8, r: usize) -> Vec<u8> {
+    let mut out = vec![4];
+    if ports & (1 << catan_core::board::GENERIC_PORT) != 0 {
+        out.push(3);
     }
+    if ports & (1 << r) != 0 {
+        out.push(2);
+    }
+    out
 }
 
 /// Can `p` legally build a road on `e`?
@@ -158,7 +168,14 @@ fn reference_legal_actions(s: &GameState, board: &Board) -> BTreeSet<Action> {
             }
         }
 
-        Phase::Discard => add(K_DISCARD, 0),
+        Phase::Discard => {
+            // One action per resource still held: the player chooses the cards.
+            for r in 0..N_RESOURCES {
+                if me.hand[r] > 0 {
+                    add(K_DISCARD, r as u8);
+                }
+            }
+        }
 
         Phase::MoveRobber => {
             for h in 0..N_HEXES as u8 {
@@ -216,13 +233,20 @@ fn reference_legal_actions(s: &GameState, board: &Board) -> BTreeSet<Action> {
 
             let ports = ports_ref(s, board, p);
             for give in 0..N_RESOURCES {
-                let rate = rate_ref(ports, give);
-                if me.hand[give] < rate {
-                    continue;
-                }
-                for get in 0..N_RESOURCES {
-                    if get != give && s.bank[get] > 0 {
-                        add(K_MARITIME_TRADE, (give * N_RESOURCES + get) as u8);
+                for rate in rates_ref(ports, give) {
+                    if me.hand[give] < rate {
+                        continue;
+                    }
+                    for get in 0..N_RESOURCES {
+                        if get != give && s.bank[get] > 0 {
+                            // The encoding spelled out rather than borrowed from
+                            // `Action::trade`, so a mistake in it cannot be
+                            // mirrored on both sides of this comparison.
+                            let arg = (4 - rate as usize) * N_RESOURCES * N_RESOURCES
+                                + give * N_RESOURCES
+                                + get;
+                            add(K_MARITIME_TRADE, arg as u8);
+                        }
                     }
                 }
             }
@@ -427,6 +451,18 @@ fn check_invariants(s: &GameState, board: &Board) {
             s.current,
             turn_owner(s.turn),
             "only discarding may hand control to another seat"
+        );
+        assert_eq!(
+            s.discard_owed, 0,
+            "a debt of cards outside the discard phase"
+        );
+    } else {
+        assert!(s.discard_owed > 0, "the discard phase with nothing owed");
+        assert!(
+            s.discard_owed as u32 <= s.players[s.current as usize].hand_size(),
+            "owes {} cards but holds {}",
+            s.discard_owed,
+            s.players[s.current as usize].hand_size()
         );
     }
 }

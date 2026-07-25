@@ -28,6 +28,30 @@ fn settle(s: &mut GameState, board: &Board, p: usize, v: u8) {
     s.turn = before;
 }
 
+/// Give `p` a hand and take it out of the bank, so conservation still holds.
+/// Writing `players[p].hand` directly builds a state the engine cannot reach.
+fn deal(s: &mut GameState, p: usize, hand: [u8; N_RESOURCES]) {
+    for (r, &n) in hand.iter().enumerate() {
+        assert!(s.bank[r] >= n, "the bank cannot cover this fixture");
+        s.bank[r] -= n;
+        s.players[p].hand[r] += n;
+    }
+}
+
+/// Give up `n` cards, always taking the lowest-indexed resource still held.
+///
+/// Deliberately not the "drain the largest stack" rule the engine used to
+/// apply: which cards go is a policy question now, and the fixtures should not
+/// re-enshrine the old heuristic as if it were one.
+fn discard_n(s: &mut GameState, board: &Board, n: u32) {
+    for i in 0..n {
+        assert_eq!(s.phase, Phase::Discard, "the phase ended after {i} cards");
+        let la = legal(s);
+        assert!(la.count() > 0, "an over-full hand with nothing to give");
+        rules::apply(s, board, la.select(0));
+    }
+}
+
 fn road(s: &mut GameState, p: usize, e: u8) {
     s.players[p].roads |= 1u128 << e;
     s.players[p].road_ends |= EDGE_END_MASK[e as usize];
@@ -205,13 +229,81 @@ fn g6_settling_on_a_port_sets_the_bit_and_changes_the_rate() {
     s.turn_flags = flags::ROLLED;
     s.players[0].hand = [2, 0, 0, 0, 0];
     let la = legal(&s);
-    assert!(la.contains(Action::trade(WOOD, ORE)));
-    assert!(!la.contains(Action::trade(ORE, WOOD)), "no ore to give");
+    assert!(la.contains(Action::trade(2, WOOD, ORE)));
+    assert!(!la.contains(Action::trade(4, ORE, WOOD)), "no ore to give");
+    assert!(
+        !la.contains(Action::trade(4, WOOD, ORE)),
+        "the 4:1 is held but unaffordable on two cards"
+    );
 
-    rules::apply(&mut s, &b, Action::trade(WOOD, ORE));
+    rules::apply(&mut s, &b, Action::trade(2, WOOD, ORE));
     assert_eq!(s.players[0].hand, [0, 0, 0, 0, 1]);
     assert_eq!(s.bank[WOOD as usize], 19 + 2);
     assert_eq!(s.bank[ORE as usize], 19 - 1);
+}
+
+#[test]
+fn every_rate_the_player_holds_is_legal_at_once() {
+    // The 2:1 port does not make the 4:1 illegal, and the two are different
+    // actions: one sheds two cards, the other four.
+    let b = Board::standard();
+    let idx = b.port_kind.iter().position(|&k| k == WOOD).unwrap();
+    let v = PORT_INTERSECTIONS[idx].trailing_zeros() as u8;
+
+    let mut s = GameState::new(1, &b);
+    settle(&mut s, &b, 0, v);
+    s.phase = Phase::Main;
+    s.current = 0;
+    s.turn = 8;
+    s.turn_flags = flags::ROLLED;
+    deal(&mut s, 0, [4, 0, 0, 0, 0]);
+
+    let la = legal(&s);
+    assert!(la.contains(Action::trade(2, WOOD, ORE)));
+    assert!(la.contains(Action::trade(4, WOOD, ORE)));
+    assert!(
+        !la.contains(Action::trade(3, WOOD, ORE)),
+        "a 2:1 port is not a generic port: the rates held are not an interval"
+    );
+    // Two rates x four receives.
+    assert_eq!(la.bank_trades.count_ones(), 8);
+}
+
+#[test]
+fn the_worse_rate_is_not_dominated() {
+    // The reason all rates are generated. Eight cards with a 2:1 wood port:
+    // trading at 2:1 leaves seven and a discard of three on the next seven;
+    // trading at 4:1 leaves five and no discard at all. The dominated-looking
+    // move is the one that survives the seven intact.
+    let b = Board::standard();
+    let idx = b.port_kind.iter().position(|&k| k == WOOD).unwrap();
+    let v = PORT_INTERSECTIONS[idx].trailing_zeros() as u8;
+
+    let mut base = GameState::new(1, &b);
+    settle(&mut base, &b, 0, v);
+    base.phase = Phase::Main;
+    base.current = 0;
+    base.turn = 8;
+    base.turn_flags = flags::ROLLED;
+    deal(&mut base, 0, [8, 0, 0, 0, 0]);
+
+    let mut cheap = base;
+    rules::apply(&mut cheap, &b, Action::trade(2, WOOD, ORE));
+    assert_eq!(cheap.players[0].hand_size(), 7);
+    assert!(
+        !rules::robber::owes_discard(&cheap, 0),
+        "seven is exactly at the limit"
+    );
+
+    let mut dear = base;
+    rules::apply(&mut dear, &b, Action::trade(4, WOOD, ORE));
+    assert_eq!(dear.players[0].hand_size(), 5);
+
+    // Both are legal from the same position, and they are not the same action.
+    let la = legal(&base);
+    assert!(la.contains(Action::trade(2, WOOD, ORE)));
+    assert!(la.contains(Action::trade(4, WOOD, ORE)));
+    assert_ne!(Action::trade(2, WOOD, ORE), Action::trade(4, WOOD, ORE));
 }
 
 #[test]
@@ -244,9 +336,9 @@ fn a_trade_needs_the_bank_to_hold_the_resource() {
     s.players[0].hand = [4, 0, 0, 0, 0];
     s.bank = [19, 0, 0, 0, 1];
     let la = legal(&s);
-    assert!(la.contains(Action::trade(WOOD, ORE)));
+    assert!(la.contains(Action::trade(4, WOOD, ORE)));
     assert!(
-        !la.contains(Action::trade(WOOD, BRICK)),
+        !la.contains(Action::trade(4, WOOD, BRICK)),
         "bank has no brick"
     );
     assert_eq!(la.bank_trades.count_ones(), 1);
@@ -283,35 +375,81 @@ fn g4_discarding_cycles_through_every_over_full_hand() {
     let (b, mut s) = fresh();
     s.turn = 8;
     s.current = 0;
-    s.players[0].hand = [9, 0, 0, 0, 0];
-    s.players[2].hand = [0, 0, 8, 0, 0];
-    s.bank = [10, 19, 11, 19, 19];
-    s.phase = Phase::Discard;
-    s.current = catan_core::rules::robber::next_discarder(&s).unwrap();
-    assert_eq!(s.current, 0);
+    deal(&mut s, 0, [9, 0, 0, 0, 0]);
+    deal(&mut s, 2, [0, 0, 8, 0, 0]);
 
+    rules::begin_seven(&mut s);
+    assert_eq!(s.phase, Phase::Discard);
+    assert_eq!(s.current, 0);
+    assert_eq!(s.discard_owed, 4, "nine cards means giving up four");
+
+    // One card at a time, and with a single resource in hand it is forced.
     let la = legal(&s);
     assert_eq!(la.count(), 1);
-    assert_eq!(la.select(0), Action::new(K_DISCARD, 0));
+    assert_eq!(la.select(0), Action::new(K_DISCARD, WOOD));
 
-    rules::apply(&mut s, &b, Action::new(K_DISCARD, 0));
-    assert_eq!(
-        s.players[0].hand_size(),
-        5,
-        "nine cards means discarding four"
-    );
+    discard_n(&mut s, &b, 4);
+    assert_eq!(s.players[0].hand_size(), 5);
     assert_eq!(s.phase, Phase::Discard);
     assert_eq!(s.current, 2, "seat 2 still owes a discard");
+    assert_eq!(s.discard_owed, 4);
 
-    rules::apply(&mut s, &b, Action::new(K_DISCARD, 0));
+    discard_n(&mut s, &b, 4);
     assert_eq!(s.players[2].hand_size(), 4);
     assert_eq!(s.phase, Phase::MoveRobber);
     assert_eq!(s.current, 0, "control returns to the turn owner");
+    assert_eq!(s.discard_owed, 0);
 
     // Everything discarded went back to the bank.
     for r in 0..N_RESOURCES {
         let held: u32 = s.players.iter().map(|p| p.hand[r] as u32).sum();
         assert_eq!(held + s.bank[r] as u32, 19, "resource {r}");
+    }
+}
+
+#[test]
+fn a_discard_is_a_real_choice_when_more_than_one_resource_is_held() {
+    // The whole point of the per-card model: the player picks, and the picks
+    // are independent. Two seats, same hand, different cards given up.
+    let (b, mut s) = fresh();
+    s.turn = 8;
+    s.current = 0;
+    deal(&mut s, 0, [4, 4, 0, 0, 0]);
+
+    rules::begin_seven(&mut s);
+    assert_eq!(s.discard_owed, 4);
+    let la = legal(&s);
+    assert_eq!(la.count(), 2, "wood or brick, and it is the player's call");
+    assert!(la.contains(Action::new(K_DISCARD, WOOD)));
+    assert!(la.contains(Action::new(K_DISCARD, BRICK)));
+
+    // Give up all four from brick, which no engine-side heuristic would pick:
+    // draining the largest stack would have alternated.
+    for _ in 0..4 {
+        rules::apply(&mut s, &b, Action::new(K_DISCARD, BRICK));
+    }
+    assert_eq!(s.players[0].hand, [4, 0, 0, 0, 0]);
+    assert_eq!(s.phase, Phase::MoveRobber);
+}
+
+#[test]
+fn a_discard_offers_only_resources_actually_held() {
+    let (_b, mut s) = fresh();
+    s.turn = 8;
+    s.current = 0;
+    deal(&mut s, 0, [8, 0, 0, 0, 2]);
+
+    rules::begin_seven(&mut s);
+    assert_eq!(s.discard_owed, 5, "ten cards means giving up five");
+    let la = legal(&s);
+    assert_eq!(la.count(), 2);
+    assert!(la.contains(Action::new(K_DISCARD, WOOD)));
+    assert!(la.contains(Action::new(K_DISCARD, ORE)));
+    for r in [BRICK, SHEEP, WHEAT] {
+        assert!(
+            !la.contains(Action::new(K_DISCARD, r)),
+            "resource {r} is not in hand"
+        );
     }
 }
 
@@ -324,16 +462,15 @@ fn g27_a_hand_of_fifteen_discards_seven_once_and_is_not_asked_again() {
     let (b, mut s) = fresh();
     s.turn = 8;
     s.current = 0;
-    s.players[0].hand = [3, 3, 3, 3, 3];
-    s.players[2].hand = [0, 0, 9, 0, 0];
-    for r in 0..N_RESOURCES {
-        s.bank[r] -= s.players.iter().map(|p| p.hand[r]).sum::<u8>();
-    }
-    s.phase = Phase::Discard;
-    s.current = catan_core::rules::robber::next_discarder(&s).unwrap();
-    assert_eq!(s.current, 0);
+    deal(&mut s, 0, [3, 3, 3, 3, 3]);
+    deal(&mut s, 2, [0, 0, 9, 0, 0]);
 
-    rules::apply(&mut s, &b, Action::new(K_DISCARD, 0));
+    rules::begin_seven(&mut s);
+    assert_eq!(s.current, 0);
+    assert_eq!(s.discard_owed, 7, "fifteen cards means giving up seven");
+    assert_eq!(legal(&s).count(), 5, "every resource is a candidate");
+
+    discard_n(&mut s, &b, 7);
     assert_eq!(
         s.players[0].hand_size(),
         8,
@@ -344,8 +481,9 @@ fn g27_a_hand_of_fifteen_discards_seven_once_and_is_not_asked_again() {
         "the phase moves on to seat 2 rather than re-selecting seat 0"
     );
     assert_eq!(s.phase, Phase::Discard);
+    assert_eq!(s.discard_owed, 4);
 
-    rules::apply(&mut s, &b, Action::new(K_DISCARD, 0));
+    discard_n(&mut s, &b, 4);
     assert_eq!(s.players[2].hand_size(), 5);
     assert_eq!(
         s.phase,
