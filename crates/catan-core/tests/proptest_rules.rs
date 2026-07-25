@@ -404,7 +404,16 @@ fn check_invariants(s: &GameState, board: &Board) {
         }
     }
     if s.largest_army != NO_HOLDER {
-        assert!(s.players[s.largest_army as usize].knights >= MIN_LARGEST_ARMY);
+        let best = s.players[s.largest_army as usize].knights;
+        assert!(best >= MIN_LARGEST_ARMY, "holder with only {best} knights");
+        // The same maximality the longest-road block above asserts. Without it
+        // an award to a non-maximum player is invisible to the whole suite.
+        for p in 0..N_PLAYERS {
+            assert!(
+                s.players[p].knights <= best,
+                "largest army holder is not the maximum"
+            );
+        }
     }
 
     // P7: victory points agree with their components.
@@ -433,15 +442,46 @@ fn choices_strategy() -> impl Strategy<Value = Vec<u16>> {
     prop::collection::vec(any::<u16>(), 1..256)
 }
 
+/// A per-case seed, deliberately not shrinkable.
+///
+/// Shrinking a seed does not give a simpler game, it gives a *different* one,
+/// so proptest would spend its whole budget replaying full games from unrelated
+/// seeds and then report a "minimal" case that is nothing of the kind. The
+/// regressions file this replaced was the evidence: both saved cases had
+/// "shrunk" to untouched 64-bit values. Only the choice tape is worth shrinking.
+fn seed_strategy() -> impl Strategy<Value = u64> {
+    any::<u64>().no_shrink()
+}
+
+/// Shared config: `cases` unless the environment overrides it, and a bounded
+/// shrink.
+///
+/// `ProptestConfig::with_cases` overwrites whatever `PROPTEST_CASES` set, which
+/// makes "run the suite ten times over" impossible without editing this file.
+/// Deferring to the variable when it is present keeps that door open.
+///
+/// The shrink bound matters because every step replays a whole game against a
+/// tape of up to 255 entries. Unbounded, one real failure is a CI job that runs
+/// until the six-hour default kills it.
+fn config(cases: u32) -> ProptestConfig {
+    let mut c = ProptestConfig::default();
+    if std::env::var_os("PROPTEST_CASES").is_none() {
+        c.cases = cases;
+    }
+    c.max_shrink_iters = 512;
+    c.max_shrink_time = 60_000;
+    c
+}
+
 // ---------------------------------------------------------------------------
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(config(24))]
 
     /// P1. The single most valuable test here: it is what makes
     /// "generate, never filter" safe to rely on.
     #[test]
-    fn generate_equals_filter(seed in any::<u64>(), board_seed in any::<u64>(), choices in choices_strategy()) {
+    fn generate_equals_filter(seed in seed_strategy(), board_seed in seed_strategy(), choices in choices_strategy()) {
         let board = Board::shuffled(board_seed);
         let mut checked = 0u32;
         drive(seed, &choices, &board, |s, la| {
@@ -458,11 +498,11 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(config(48))]
 
     /// P2 through P7, at every decision of every game.
     #[test]
-    fn invariants_hold_throughout(seed in any::<u64>(), board_seed in any::<u64>(), choices in choices_strategy()) {
+    fn invariants_hold_throughout(seed in seed_strategy(), board_seed in seed_strategy(), choices in choices_strategy()) {
         let board = Board::shuffled(board_seed);
         let (end, _) = drive(seed, &choices, &board, |s, _| check_invariants(s, &board));
         check_invariants(&end, &board);
@@ -470,7 +510,7 @@ proptest! {
 
     /// P9 and P10: games terminate, and no reachable state is a dead end.
     #[test]
-    fn games_terminate_without_deadlock(seed in any::<u64>(), board_seed in any::<u64>(), choices in choices_strategy()) {
+    fn games_terminate_without_deadlock(seed in seed_strategy(), board_seed in seed_strategy(), choices in choices_strategy()) {
         let board = Board::shuffled(board_seed);
         let (end, decisions) = drive(seed, &choices, &board, |_, la| {
             assert!(la.count() > 0);
@@ -483,7 +523,7 @@ proptest! {
 
     /// P13: every generated action is a kind the phase actually admits.
     #[test]
-    fn generated_kinds_match_the_phase(seed in any::<u64>(), board_seed in any::<u64>(), choices in choices_strategy()) {
+    fn generated_kinds_match_the_phase(seed in seed_strategy(), board_seed in seed_strategy(), choices in choices_strategy()) {
         let board = Board::shuffled(board_seed);
         drive(seed, &choices, &board, |s, la| {
             let allowed = PHASE_KINDS[s.phase.index()];
@@ -499,7 +539,7 @@ proptest! {
 
     /// P8: same seed and same choices give the same game, every time.
     #[test]
-    fn replay_is_deterministic(seed in any::<u64>(), board_seed in any::<u64>(), choices in choices_strategy()) {
+    fn replay_is_deterministic(seed in seed_strategy(), board_seed in seed_strategy(), choices in choices_strategy()) {
         let board = Board::shuffled(board_seed);
         let (a, da) = drive(seed, &choices, &board, |_, _| {});
         let (b, db) = drive(seed, &choices, &board, |_, _| {});
@@ -510,7 +550,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(12))]
+    #![proptest_config(config(12))]
 
     /// P15: `select` is injective, so the enumeration never offers the same
     /// action twice.
@@ -521,7 +561,7 @@ proptest! {
     /// successor-distinctness is checked only for the placement phases, where a
     /// duplicate really would mean a bug in the masks.
     #[test]
-    fn select_is_injective(seed in any::<u64>(), board_seed in any::<u64>(), choices in choices_strategy()) {
+    fn select_is_injective(seed in seed_strategy(), board_seed in seed_strategy(), choices in choices_strategy()) {
         let board = Board::shuffled(board_seed);
         drive(seed, &choices, &board, |s, la| {
             let n = la.count();

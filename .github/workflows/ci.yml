@@ -11,6 +11,10 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # A property test that fails shrinks by replaying whole games. The shrink is
+    # bounded in `proptest_rules.rs`, but the six-hour default is not a backstop,
+    # it is a way to burn a day finding out.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 

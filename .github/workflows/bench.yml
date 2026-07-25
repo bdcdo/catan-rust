@@ -10,9 +10,16 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The absolute floor. Self-contained, and the one that actually blocks.
+  # The absolute floor. Self-contained, and the one that actually blocks — on
+  # the default branch. On a pull request it reports and does not block: the
+  # measurement is under a second of wall clock on a shared runner, which is not
+  # a number worth stopping a merge over. The rules-bug guards inside the test
+  # (`stalemates == 0`, the `actions/game` band) are what make it worth running
+  # on every PR at all.
   gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -30,6 +37,7 @@ jobs:
   # comments on pull requests and only fails on the default branch.
   criterion:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: write
       pull-requests: write

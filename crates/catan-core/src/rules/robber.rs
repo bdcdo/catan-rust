@@ -41,16 +41,39 @@ pub fn owes_discard(s: &GameState, p: usize) -> bool {
     s.players[p].hand_size() > HAND_LIMIT
 }
 
-/// The next player who still owes a discard, scanning from the turn owner.
+/// The first player who owes a discard, scanning from the turn owner.
 ///
-/// No extra state is needed for this: "who still owes" is a pure function of
-/// the hands, because discarding is mandatory and always drops the hand below
-/// the limit. That makes the scan monotone, so it cannot loop.
+/// Only for *entering* the seven. Once discarding has begun, use
+/// [`next_discarder_after`] — see its note for why the difference matters.
 pub fn next_discarder(s: &GameState) -> Option<u8> {
+    seating_order(s).find(|&p| owes_discard(s, p as usize))
+}
+
+/// The next player after `p` who owes a discard, in seating order from the turn
+/// owner.
+///
+/// The scan has to start after `p`, not at the owner, because **a discard does
+/// not always drop a hand below the limit**. `choose_discard` takes
+/// `floor(n / 2)`, which is the rule, so a hand of fifteen keeps eight — still
+/// over the limit. An owner-anchored scan picks that player again and takes half
+/// of what is left a second time, leaving four where the rules leave eight.
+///
+/// Still no extra state: the discard order is the fixed cycle owner, owner+1,
+/// owner+2, owner+3, so "who comes next" is `p`'s position in that cycle plus
+/// one, and running off the end is what ends the phase. Each player is therefore
+/// asked exactly once per seven.
+pub fn next_discarder_after(s: &GameState, p: u8) -> Option<u8> {
+    let pos = (p + N_PLAYERS as u8 - s.owner()) % N_PLAYERS as u8;
+    seating_order(s)
+        .skip(pos as usize + 1)
+        .find(|&q| owes_discard(s, q as usize))
+}
+
+/// Seats in discard order: the turn owner, then clockwise.
+#[inline]
+fn seating_order(s: &GameState) -> impl Iterator<Item = u8> {
     let owner = s.owner();
-    (0..N_PLAYERS as u8)
-        .map(|i| (owner + i) % N_PLAYERS as u8)
-        .find(|&p| owes_discard(s, p as usize))
+    (0..N_PLAYERS as u8).map(move |i| (owner + i) % N_PLAYERS as u8)
 }
 
 /// Players the current player may steal from after moving the robber: anyone
@@ -142,6 +165,48 @@ mod tests {
         );
         s.players[3].hand = [0; 5];
         assert_eq!(next_discarder(&s), Some(1));
+    }
+
+    #[test]
+    fn a_player_is_asked_once_even_when_still_over_the_limit() {
+        let b = Board::standard();
+        let mut s = GameState::new(1, &b);
+        s.turn = 8; // owner is seat 0
+        assert_eq!(s.owner(), 0);
+        // Sixteen cards: the rules take eight and leave eight, which is still
+        // over the limit. Scanning from the owner would return seat 0 again.
+        s.players[0].hand = [16, 0, 0, 0, 0];
+        s.players[2].hand = [9, 0, 0, 0, 0];
+        assert_eq!(next_discarder(&s), Some(0), "seat 0 opens the discard");
+
+        let kept = choose_discard(&s.players[0].hand);
+        assert_eq!(kept.iter().sum::<u8>(), 8);
+        s.players[0].hand[0] -= 8;
+        assert!(owes_discard(&s, 0), "eight cards is still over the limit");
+
+        assert_eq!(
+            next_discarder_after(&s, 0),
+            Some(2),
+            "the scan must pass seat 0 by, not re-select it"
+        );
+        assert_eq!(next_discarder_after(&s, 2), None, "seat 2 closes the phase");
+    }
+
+    #[test]
+    fn the_scan_after_a_discarder_wraps_with_the_owner_not_with_seat_zero() {
+        let b = Board::standard();
+        let mut s = GameState::new(1, &b);
+        s.turn = 10; // owner is seat 2
+        assert_eq!(s.owner(), 2);
+        for p in 0..N_PLAYERS {
+            s.players[p].hand = [9, 0, 0, 0, 0];
+        }
+        // Order is 2, 3, 0, 1 — and it ends at 1, not at 3.
+        assert_eq!(next_discarder(&s), Some(2));
+        assert_eq!(next_discarder_after(&s, 2), Some(3));
+        assert_eq!(next_discarder_after(&s, 3), Some(0));
+        assert_eq!(next_discarder_after(&s, 0), Some(1));
+        assert_eq!(next_discarder_after(&s, 1), None);
     }
 
     #[test]
