@@ -80,7 +80,7 @@ fn dump_topology() {
 fn dump_ports() {
     let board = Board::standard();
     println!("PORT_EDGES / hexes / corners / kind:");
-    for (i, &e) in PORT_EDGES.iter().enumerate() {
+    for (i, &e) in board.port_edges.iter().enumerate() {
         let hexes: Vec<usize> = (0..N_HEXES)
             .filter(|&h| HEX_EDGES[h].contains(&e))
             .collect();

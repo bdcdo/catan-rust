@@ -142,6 +142,9 @@ fn intersections_are_numbered_top_to_bottom_left_to_right() {
 
 #[test]
 fn hexes_share_two_intersections_iff_axially_adjacent() {
+    for (a, mask) in HEX_NEIGHBOR_MASK.iter().enumerate() {
+        assert_eq!(mask & (1 << a), 0, "hex {a} is its own neighbour");
+    }
     for a in 0..N_HEXES {
         for b in (a + 1)..N_HEXES {
             let shared = (HEX_INTERSECTIONS[a] & HEX_INTERSECTIONS[b]).count_ones();
@@ -155,6 +158,8 @@ fn hexes_share_two_intersections_iff_axially_adjacent() {
                 shared, expect,
                 "hexes {a} and {b} at axial distance {dist} share {shared} corners"
             );
+            assert_eq!(HEX_NEIGHBOR_MASK[a] & (1 << b) != 0, dist == 1, "{a} {b}");
+            assert_eq!(HEX_NEIGHBOR_MASK[b] & (1 << a) != 0, dist == 1, "{b} {a}");
         }
     }
 }

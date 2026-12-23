@@ -1,16 +1,18 @@
 //! Per-board configuration: which resource and number token sits on each hex,
-//! and which kind of port sits on each port edge.
+//! and where each port sits and what kind it is.
 //!
 //! This is deliberately *not* part of `GameState`. It never changes during a
 //! game, and folding it in would blow the 320-byte `Copy` budget for no gain.
 //! Every rules function therefore takes `(&GameState, &Board, ...)`.
 
 use crate::cards::*;
+use crate::topology::symmetry::{HEX_PERM, N_SYMMETRIES};
 use crate::topology::*;
 
 /// Hexes in spiral order: the outer ring clockwise from the top-left, then the
 /// inner ring, then the centre. Number tokens are laid down in this order,
-/// skipping the desert, exactly as the physical game instructs.
+/// skipping the desert. The rulebook walks counter-clockwise; this is the mirror
+/// image, which keeps 6 and 8 apart just the same.
 #[rustfmt::skip]
 pub const SPIRAL: [u8; N_HEXES] = [
     0, 1, 2, 6, 11, 15, 18, 17, 16, 12, 7, 3, // outer ring, 12 hexes
@@ -49,7 +51,7 @@ pub const STANDARD_PORT_KINDS: [u8; N_PORTS] = [
 /// Bit positions in `PlayerState::ports`.
 pub const PORT_BIT_GENERIC: u8 = 1 << GENERIC_PORT;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Board {
     /// `0..=4` resource, or [`DESERT`].
     pub hex_resource: [u8; N_HEXES],
@@ -65,6 +67,10 @@ pub struct Board {
     pub roll_len: [u8; 13],
     /// Port kind per port, in coastline order.
     pub port_kind: [u8; N_PORTS],
+    /// The edge each port sits on, in the same order. [`PORT_EDGES`] on every
+    /// board dealt here; only
+    /// [`permute_board`](crate::topology::symmetry::permute_board) moves them.
+    pub port_edges: [u8; N_PORTS],
     /// `port_masks[k]` is the set of intersections granting port kind `k`.
     ///
     /// The only form kept: settling on `v` costs six test-and-or pairs, which
@@ -123,6 +129,7 @@ impl Board {
             roll_hexes,
             roll_len,
             port_kind,
+            port_edges: PORT_EDGES,
             port_masks,
         }
     }
@@ -144,12 +151,37 @@ impl Board {
     /// gate: those need positions that stay comparable between runs, and
     /// PERF.md means nothing if the board moves under it.
     pub fn shuffled(seed: u64) -> Board {
-        let mut rng = crate::rng::seed_state(seed);
-        let mut bag = RESOURCE_BAG;
-        shuffle(&mut rng, &mut bag);
-        let mut ports = STANDARD_PORT_KINDS;
-        shuffle(&mut rng, &mut ports);
+        let (_, bag, ports) = shuffled_bags(seed);
         Board::from_spiral_with_ports(bag, ports)
+    }
+
+    /// [`shuffled`](Board::shuffled), with the spiral also started from a
+    /// random one of the six corners and run in a random direction — the twelve
+    /// images of [`SPIRAL`] under the board's symmetries.
+    pub fn random_spiral(seed: u64) -> Board {
+        let (mut rng, bag, ports) = shuffled_bags(seed);
+        let sym = crate::rng::below_unbiased(&mut rng, N_SYMMETRIES as u32) as usize;
+        let spiral = SPIRAL.map(|h| HEX_PERM[sym][h as usize]);
+        Board::lay_along(&spiral, bag, ports)
+    }
+
+    /// Resources, port kinds and number tokens all shuffled, with no two of the
+    /// red numbers (6 and 8, in any combination) on adjacent hexes — the
+    /// rulebook's condition for a fully random set-up.
+    ///
+    /// Tokens are reshuffled until the rule holds, which picks uniformly among
+    /// the legal layouts. This runs once per board, so the retries are free.
+    pub fn random_tokens(seed: u64) -> Board {
+        let (mut rng, bag, ports) = shuffled_bags(seed);
+        let reading_order: [u8; N_HEXES] = core::array::from_fn(|h| h as u8);
+        let mut tokens = TOKEN_ORDER;
+        loop {
+            shuffle(&mut rng, &mut tokens);
+            let numbers = tokens_along(&reading_order, &bag, &tokens);
+            if !red_numbers_touch(&numbers) {
+                return Board::new(bag, numbers, ports);
+            }
+        }
     }
 
     /// Lay `bag` along the spiral, then lay the number tokens along the spiral
@@ -160,22 +192,54 @@ impl Board {
 
     /// [`from_spiral`](Board::from_spiral) with the port kinds chosen too.
     pub fn from_spiral_with_ports(bag: [u8; N_HEXES], port_kind: [u8; N_PORTS]) -> Board {
+        Board::lay_along(&SPIRAL, bag, port_kind)
+    }
+
+    fn lay_along(spiral: &[u8; N_HEXES], bag: [u8; N_HEXES], port_kind: [u8; N_PORTS]) -> Board {
         let mut hex_resource = [DESERT; N_HEXES];
-        for (i, &h) in SPIRAL.iter().enumerate() {
+        for (i, &h) in spiral.iter().enumerate() {
             hex_resource[h as usize] = bag[i];
         }
-        let mut hex_number = [0u8; N_HEXES];
-        let mut t = 0;
-        for &h in SPIRAL.iter() {
-            if hex_resource[h as usize] == DESERT {
-                continue;
-            }
-            hex_number[h as usize] = TOKEN_ORDER[t];
-            t += 1;
-        }
-        assert_eq!(t, TOKEN_ORDER.len());
+        let hex_number = tokens_along(spiral, &hex_resource, &TOKEN_ORDER);
         Board::new(hex_resource, hex_number, port_kind)
     }
+}
+
+/// The resource bag and the port kinds shuffled for `seed`, and the generator
+/// for whatever else the board draws.
+fn shuffled_bags(seed: u64) -> (u64, [u8; N_HEXES], [u8; N_PORTS]) {
+    let mut rng = crate::rng::seed_state(seed);
+    let mut bag = RESOURCE_BAG;
+    shuffle(&mut rng, &mut bag);
+    let mut ports = STANDARD_PORT_KINDS;
+    shuffle(&mut rng, &mut ports);
+    (rng, bag, ports)
+}
+
+/// Lay `tokens` on the hexes in `order`, skipping the desert.
+fn tokens_along(
+    order: &[u8; N_HEXES],
+    hex_resource: &[u8; N_HEXES],
+    tokens: &[u8; 18],
+) -> [u8; N_HEXES] {
+    let mut hex_number = [0u8; N_HEXES];
+    let mut t = 0;
+    for &h in order {
+        if hex_resource[h as usize] == DESERT {
+            continue;
+        }
+        hex_number[h as usize] = tokens[t];
+        t += 1;
+    }
+    assert_eq!(t, tokens.len());
+    hex_number
+}
+
+fn red_numbers_touch(numbers: &[u8; N_HEXES]) -> bool {
+    let red = (0..N_HEXES)
+        .filter(|&h| matches!(numbers[h], 6 | 8))
+        .fold(0u32, |m, h| m | (1 << h));
+    (0..N_HEXES).any(|h| red & (1 << h) != 0 && HEX_NEIGHBOR_MASK[h] & red != 0)
 }
 
 /// Fisher-Yates, on the exactly-uniform reduction rather than the cheap one.
