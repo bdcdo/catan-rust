@@ -150,8 +150,12 @@ games/s, the representation is wrong and no additional feature fixes it.
 ```
 crates/catan-core   the engine: tables, state, rules, generation, playout
 crates/catan-cli    driver binary: playout, dump, size  (perf and flamegraph need a real binary)
+crates/catan-arena  4-player evaluation: paired boards, SPRT, ratings, Open Seat Protocol
 docs/               design decisions that outlive the code that implements them
 ```
+
+How strength is measured is [docs/BENCHMARK.md](docs/BENCHMARK.md); what comes
+next is [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Running
 
