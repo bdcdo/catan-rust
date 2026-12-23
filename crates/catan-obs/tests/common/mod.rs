@@ -53,7 +53,9 @@ impl Game {
             .choose(&self.state, &self.board, &legal, legal.count());
         let a = legal.select(k);
         self.events.clear();
-        apply_observed(&mut self.state, &self.board, a, &mut |e| self.events.push(e));
+        apply_observed(&mut self.state, &self.board, a, &mut |e| {
+            self.events.push(e)
+        });
         for event in &self.events {
             for tracker in &mut self.trackers {
                 tracker.observe(event);

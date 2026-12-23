@@ -214,10 +214,16 @@ fn feasible(need: &[u8; N_OPPONENTS], left: &[u8; N_RESOURCES], cap: &Matrix) ->
     total_need == total_left
         && (1u32..1 << N_OPPONENTS).all(|set| {
             let inside = |i: &usize| set & (1 << i) != 0;
-            let want: u32 = (0..N_OPPONENTS).filter(inside).map(|i| need[i] as u32).sum();
+            let want: u32 = (0..N_OPPONENTS)
+                .filter(inside)
+                .map(|i| need[i] as u32)
+                .sum();
             let can: u32 = (0..N_RESOURCES)
                 .map(|r| {
-                    let room: u32 = (0..N_OPPONENTS).filter(inside).map(|i| cap[i][r] as u32).sum();
+                    let room: u32 = (0..N_OPPONENTS)
+                        .filter(inside)
+                        .map(|i| cap[i][r] as u32)
+                        .sum();
                     room.min(left[r] as u32)
                 })
                 .sum();
