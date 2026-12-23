@@ -56,15 +56,28 @@ jobs:
       - name: Run benchmarks
         run: cargo bench -p catan-core --locked -- --output-format bencher | tee bench.txt
 
+      # History is a JSON file carried between runs in the Actions cache: the
+      # default branch saves it, pull requests compare against the last save.
+      # A `gh-pages` branch would also publish a website.
+      - uses: actions/cache/restore@v4
+        with:
+          path: bench-history.json
+          key: bench-history-${{ github.run_id }}
+          restore-keys: bench-history-
+
       - uses: benchmark-action/github-action-benchmark@v1
         with:
           tool: cargo
           output-file-path: bench.txt
+          external-data-json-path: bench-history.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          # History lives on the gh-pages branch. The action fetches it and fails
-          # if it does not exist; it does not create it.
-          auto-push: ${{ github.event_name == 'push' }}
           alert-threshold: "130%"
           # Commenting with a read-only token fails the job.
           comment-on-alert: ${{ github.event.pull_request.head.repo.fork != true }}
           fail-on-alert: ${{ github.event_name == 'push' }}
+
+      - uses: actions/cache/save@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: bench-history.json
+          key: bench-history-${{ github.run_id }}
