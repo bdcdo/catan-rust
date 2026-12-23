@@ -11,6 +11,8 @@ pub mod production;
 pub mod robber;
 pub mod victory;
 
+pub use crate::event::apply_observed;
+
 use crate::action::*;
 use crate::board::{Board, N_PORT_KINDS};
 use crate::cards::*;
