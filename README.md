@@ -158,8 +158,7 @@ A bot should be written against `catan-obs`, not against `GameState`, which
 holds every seat's cards. `rules::apply_observed` produces the event log,
 `BeliefTracker` counts cards from it, `ObserverView` is what a seat can see,
 `determinize` samples a full state for search and `encode` fills the tensors.
-`Hygienic` adapts an `ObservedPolicy`, which is never handed the state, to the
-engine's `Policy`.
+The engine's `Policy` trait still receives the `GameState` (issue #20).
 
 ## Running
 

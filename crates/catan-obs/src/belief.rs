@@ -15,7 +15,7 @@ use catan_core::cards::*;
 use catan_core::event::{Event, Piece};
 use catan_core::state::N_PLAYERS;
 
-use crate::view::{ObserverView, absolute_seat};
+use crate::view::{N_OPPONENTS, ObserverView, absolute_seat, opponents};
 
 /// No seat can hold more development cards than the deck has.
 pub const MAX_UNPLAYED_DEVS: usize = DEV_DECK_SIZE as usize;
@@ -226,7 +226,11 @@ impl BeliefTracker {
                 self.pay(seat, COST_DEV);
                 self.devs[seat as usize].push(self.turn);
             }
-            Event::DevPlayed { seat, .. } => self.devs[seat as usize].retire_oldest(),
+            // No hand changes, so there is nothing to refine.
+            Event::DevPlayed { seat, .. } => {
+                self.devs[seat as usize].retire_oldest();
+                return;
+            }
             Event::Stole {
                 thief,
                 victim,
@@ -261,7 +265,10 @@ impl BeliefTracker {
                 }
                 self.gain(seat, r, total);
             }
-            Event::TurnEnded { .. } => self.turn += 1,
+            Event::TurnEnded { .. } => {
+                self.turn += 1;
+                return;
+            }
             Event::Built { paid: false, .. }
             | Event::DiceRolled { .. }
             | Event::RobberMoved { .. } => return,
@@ -314,8 +321,7 @@ impl BeliefTracker {
     /// Tighten the opponents' intervals against the exact totals, then
     /// rebalance their expectations.
     fn refine(&mut self) {
-        let opp: [usize; 3] =
-            std::array::from_fn(|i| absolute_seat(self.seat, i as u8 + 1) as usize);
+        let opp = opponents(self.seat);
         let me = self.seat as usize;
         let total: [i16; N_RESOURCES] =
             std::array::from_fn(|r| self.held[r] as i16 - self.hands[me].min[r] as i16);
@@ -353,10 +359,18 @@ impl BeliefTracker {
             }
         }
 
+        // Nothing to balance when every hand is known.
+        if opp.iter().all(|&q| self.hands[q].min == self.hands[q].max) {
+            for q in opp {
+                self.hands[q].expected = self.hands[q].min.map(f32::from);
+            }
+            return;
+        }
+
         // Rebalance the part above the minimum, `x`, within `0..=max - min`.
-        let mut x = [[0f32; N_RESOURCES]; 3];
-        let mut cap = [[0f32; N_RESOURCES]; 3];
-        let mut row = [0f32; 3];
+        let mut x = [[0f32; N_RESOURCES]; N_OPPONENTS];
+        let mut cap = [[0f32; N_RESOURCES]; N_OPPONENTS];
+        let mut row = [0f32; N_OPPONENTS];
         let mut col = total.map(f32::from);
         for (i, &q) in opp.iter().enumerate() {
             let h = &self.hands[q];
@@ -370,14 +384,14 @@ impl BeliefTracker {
         }
         for _ in 0..BALANCE_SWEEPS {
             for r in 0..N_RESOURCES {
-                let mut column: [f32; 3] = std::array::from_fn(|i| x[i][r]);
+                let mut column: [f32; N_OPPONENTS] = std::array::from_fn(|i| x[i][r]);
                 scale_to(&mut column, &std::array::from_fn(|i| cap[i][r]), col[r]);
-                for i in 0..3 {
+                for i in 0..N_OPPONENTS {
                     x[i][r] = column[i];
                 }
             }
             // Rows last, so that expected counts add up to the hand size.
-            for i in 0..3 {
+            for i in 0..N_OPPONENTS {
                 scale_to(&mut x[i], &cap[i], row[i]);
             }
         }
