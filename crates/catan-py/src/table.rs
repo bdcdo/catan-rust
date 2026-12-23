@@ -355,7 +355,7 @@ impl Table {
                     &mut s.out,
                 );
                 let i = pick(&s.out.policy, &s.mask, *temperature, &mut self.rng);
-                action_from_index(i, seat as u8).expect("a masked index is an action")
+                action_from_index(i, seat as u8)
             }),
         }
     }

@@ -324,7 +324,7 @@ impl VecEnv {
             env.next = usize::try_from(raw)
                 .ok()
                 .filter(|&k| k < ACTION_SPACE)
-                .and_then(|k| action_from_index(k, seat))
+                .map(|k| action_from_index(k, seat))
                 .filter(|&a| env.table.legal.contains(a))
                 .ok_or_else(|| format!("env {i}: action {raw} is not legal for seat {seat}"))?;
         }
