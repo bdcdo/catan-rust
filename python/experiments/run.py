@@ -1,0 +1,239 @@
+"""Run one experiment end to end and append it to the ledger.
+
+    python -m experiments.run experiments/configs/t1_smoke.json
+
+The record holds everything needed to judge the result: config, seed, budget,
+hardware, commit, per-stage metrics and the match against the baseline.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import subprocess
+from dataclasses import fields
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from catan_train import data as D
+from catan_train.budget import Budget
+from catan_train.ctnn import export_ctnn, load_ctnn
+from catan_train.env import MockCatanEnv
+from catan_train.exiter import ExItConfig, RootSearch, train_exit
+from catan_train.imitation import ImitationConfig, train_imitation
+from catan_train.model import BoardGNN, ModelConfig, n_params
+from catan_train.policy import BuildFirstPolicy, NetworkPolicy, RandomPolicy
+from catan_train.ppo import PPOConfig, train_ppo
+
+from .evaluate import evaluate
+from .sprt import SPRT
+from .tiers import budget_seconds, gpu_in_tier
+
+ROOT = Path(__file__).resolve().parent
+RECORDS = ROOT / "records"
+RUNS = ROOT.parent / "runs"
+
+# Register catan-py here once it exists.
+ENVS = {"mock": MockCatanEnv}
+
+
+def _pick(cls, d: dict):
+    """Build a config dataclass from the keys that belong to it."""
+    return cls(**{f.name: d[f.name] for f in fields(cls) if f.name in d})
+
+
+def _check_keys(stage: str, d: dict, cls, extra: set[str]) -> None:
+    unknown = set(d) - {f.name for f in fields(cls)} - extra
+    if unknown:
+        raise ValueError(f"unknown keys in stage {stage!r}: {sorted(unknown)}")
+
+
+STAGES = {
+    "imitation": (ImitationConfig, {"share", "data", "teacher_games", "num_envs"}),
+    "ppo": (PPOConfig, {"share", "num_envs", "anchor"}),
+    "exit": (ExItConfig, {"share", "num_envs", "simulations"}),
+}
+
+
+def validate_config(config: dict) -> None:
+    """Fail before spending any budget."""
+    missing = {"name", "tier", "env", "seed", "baseline", "stages"} - set(config)
+    if missing:
+        raise ValueError(f"config lacks {sorted(missing)}")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", config["name"]):
+        raise ValueError("name must be lowercase letters, digits and dashes")
+    budget_seconds(config["tier"], config.get("budget_seconds"))
+    if config["env"] not in ENVS:
+        raise ValueError(f"unknown env {config['env']!r}, have {sorted(ENVS)}")
+    for stage, d in config["stages"].items():
+        if stage not in STAGES:
+            raise ValueError(f"unknown stage {stage!r}, have {sorted(STAGES)}")
+        cls, extra = STAGES[stage]
+        _check_keys(stage, d, cls, extra)
+        if not d.get("share", 0) > 0:
+            raise ValueError(f"stage {stage!r} needs a positive share")
+    total = sum(d["share"] for d in config["stages"].values())
+    if total > 1 + 1e-9:
+        raise ValueError(f"stage shares sum to {total}")
+
+
+def git_commit() -> str:
+    if commit := os.environ.get("CATAN_GIT_COMMIT"):
+        return commit
+    try:
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
+
+        dirty = "-dirty" if git("status", "--porcelain", "--untracked-files=no") else ""
+        return git("rev-parse", "HEAD") + dirty
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def hardware(device: str) -> dict:
+    gpu = torch.cuda.get_device_name() if device.startswith("cuda") else None
+    return {
+        "device": device,
+        "gpu": gpu,
+        "cpus": os.cpu_count(),
+        "machine": platform.machine(),
+        "torch": torch.__version__,
+        "python": platform.python_version(),
+    }
+
+
+def train(config: dict, model: BoardGNN, total_seconds: float | None) -> dict:
+    """Run the configured stages in order, each with its share of the budget."""
+    env_cls, seed, stages = ENVS[config["env"]], config["seed"], config["stages"]
+    metrics = {}
+    clock = Budget(total_seconds)
+
+    # A stage that overruns eats into the next ones, not into the total.
+    def stage_budget(d):
+        if total_seconds is None:
+            return Budget()
+        return Budget(min(total_seconds * d["share"], clock.remaining()))
+
+    anchor = None
+    if d := stages.get("imitation"):
+        budget = stage_budget(d)
+        if d.get("data"):
+            dataset = D.Dataset.cat([D.load(p) for p in d["data"]])
+        else:
+            env = env_cls(d.get("num_envs", 16))
+            dataset = D.generate(env, BuildFirstPolicy(), d.get("teacher_games", 64), seed)
+        m = train_imitation(model, dataset, _pick(ImitationConfig, d), budget, seed)
+        metrics["imitation"] = m | {"records": len(dataset), "seconds": budget.elapsed()}
+        anchor = model if m["steps"] else None  # never anchor to random weights
+
+    if d := stages.get("ppo"):
+        budget = stage_budget(d)
+        if path := d.get("anchor"):
+            anchor = load_ctnn(path).to(next(model.parameters()).device)
+        env = env_cls(d.get("num_envs", 16))
+        m = train_ppo(model, env, _pick(PPOConfig, d), anchor, budget, seed)
+        metrics["ppo"] = m | {"seconds": budget.elapsed()}
+
+    if d := stages.get("exit"):
+        budget = stage_budget(d)
+        env = env_cls(d.get("num_envs", 16))
+        search = RootSearch(model, d.get("simulations", 32))
+        m = train_exit(model, env, _pick(ExItConfig, d), search, budget, seed)
+        metrics["exit"] = m | {"seconds": budget.elapsed()}
+    return metrics
+
+
+def run_experiment(config: dict, out_dir: Path = RUNS, device: str | None = None) -> dict:
+    """Train, evaluate, export. Returns the record without writing it."""
+    validate_config(config)
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    torch.manual_seed(config["seed"])
+    np.random.seed(config["seed"])
+    seconds = budget_seconds(config["tier"], config.get("budget_seconds"))
+    started = datetime.now(timezone.utc)
+    hw = hardware(device)
+
+    spec = ENVS[config["env"]].obs_spec
+    model = BoardGNN(ModelConfig.for_spec(spec, **config.get("model", {}))).to(device)
+    clock = Budget(seconds)
+    metrics = train(config, model, seconds)
+    train_seconds = clock.elapsed()
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    weights = out_dir / f"{config['name']}-s{config['seed']}.ctnn"
+    export_ctnn(model, weights)
+
+    baseline = config["baseline"]
+    opponent = (
+        RandomPolicy()
+        if baseline == "random"
+        else NetworkPolicy(load_ctnn(baseline).to(device).eval())
+    )
+    e = dict(config.get("eval", {}))
+    env = ENVS[config["env"]](e.pop("num_envs", 16))
+    max_blocks = e.pop("max_blocks", 256)
+    result = evaluate(
+        env, NetworkPolicy(model.eval()), opponent, SPRT(**e), max_blocks, config["seed"] + 1
+    )
+
+    # A mock-env match exercises the harness; it is never a strength result.
+    status = (
+        "smoke"
+        if config["env"] == "mock"
+        else {"H1": "accepted", "H0": "rejected"}.get(result["sprt"]["verdict"], "inconclusive")
+    )
+    return {
+        "status": status,
+        "started_utc": started.isoformat(timespec="seconds"),
+        "commit": git_commit(),
+        "tier": config["tier"],
+        "seed": config["seed"],
+        "budget_seconds": seconds,
+        "train_seconds": round(train_seconds, 1),
+        "total_seconds": round(clock.elapsed(), 1),
+        "hardware": hw,
+        "hardware_in_tier": gpu_in_tier(config["tier"], hw["gpu"]),
+        "params": n_params(model),
+        "model": model.config_dict(),
+        "weights": {
+            "file": weights.name,
+            "sha256": hashlib.sha256(weights.read_bytes()).hexdigest(),
+        },
+        "metrics": metrics,
+        "eval": {"baseline": baseline} | result,
+        "config": config,
+    }
+
+
+def write_record(record: dict, records: Path = RECORDS) -> Path:
+    """Append-only: every record gets the next number and is never rewritten."""
+    records.mkdir(parents=True, exist_ok=True)
+    taken = [int(m[1]) for p in records.iterdir() if (m := re.match(r"(\d+)-", p.name))]
+    number = max(taken, default=-1) + 1
+    path = records / f"{number:04d}-{record['config']['name']}"
+    path.mkdir()
+    (path / "record.json").write_text(json.dumps({"id": number} | record, indent=2) + "\n")
+    return path
+
+
+def main(argv=None) -> None:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("config", type=Path)
+    p.add_argument("--records", type=Path, default=RECORDS)
+    p.add_argument("--out", type=Path, default=RUNS, help="where weights go")
+    p.add_argument("--device")
+    args = p.parse_args(argv)
+    record = run_experiment(json.loads(args.config.read_text()), args.out, args.device)
+    print(write_record(record, args.records))
+
+
+if __name__ == "__main__":
+    main()
