@@ -11,7 +11,8 @@ use crate::topology::*;
 
 /// Hexes in spiral order: the outer ring clockwise from the top-left, then the
 /// inner ring, then the centre. Number tokens are laid down in this order,
-/// skipping the desert, exactly as the physical game instructs.
+/// skipping the desert. The rulebook walks counter-clockwise; this is the mirror
+/// image, which keeps 6 and 8 apart just the same.
 #[rustfmt::skip]
 pub const SPIRAL: [u8; N_HEXES] = [
     0, 1, 2, 6, 11, 15, 18, 17, 16, 12, 7, 3, // outer ring, 12 hexes
@@ -165,7 +166,8 @@ impl Board {
     }
 
     /// Resources, port kinds and number tokens all shuffled, with no two of the
-    /// red numbers (6 and 8, in any combination) on adjacent hexes.
+    /// red numbers (6 and 8, in any combination) on adjacent hexes — the
+    /// rulebook's condition for a fully random set-up.
     ///
     /// Tokens are reshuffled until the rule holds, which picks uniformly among
     /// the legal layouts. This runs once per board, so the retries are free.

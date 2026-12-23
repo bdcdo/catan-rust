@@ -20,7 +20,8 @@ fn adjacent(a: usize, b: usize) -> bool {
     (dq.abs() + dr.abs() + (dq + dr).abs()) / 2 == 1
 }
 
-/// The bags and the derived tables every generator has to get right.
+/// The bags, the derived tables and the red-number rule every generator has to
+/// get right.
 fn assert_well_formed(b: &Board) {
     assert_eq!(sorted(b.hex_resource), sorted(RESOURCE_BAG));
     assert_eq!(sorted(b.port_kind), sorted(STANDARD_PORT_KINDS));
@@ -30,6 +31,15 @@ fn assert_well_formed(b: &Board) {
     assert_eq!(b.hex_number[b.desert as usize], 0);
     tokens.sort_unstable();
     assert_eq!(tokens, sorted(TOKEN_ORDER));
+    for x in 0..N_HEXES {
+        for y in 0..x {
+            let red = |h: usize| matches!(b.hex_number[h], 6 | 8);
+            assert!(
+                !(adjacent(x, y) && red(x) && red(y)),
+                "red numbers on {x} and {y}"
+            );
+        }
+    }
 }
 
 /// Seed, resources, numbers, port kinds.
@@ -105,25 +115,14 @@ fn random_spiral_lays_the_tokens_along_every_spiral() {
 }
 
 #[test]
-fn random_tokens_never_puts_red_numbers_side_by_side() {
+fn random_tokens_reaches_every_hex_and_leaves_the_spiral() {
     let mut reds = BTreeSet::new();
     let mut deserts = BTreeSet::new();
     let mut off_spiral = 0;
     for seed in 0..5_000u64 {
         let b = Board::random_tokens(seed);
         assert_well_formed(&b);
-        for x in 0..N_HEXES {
-            if !matches!(b.hex_number[x], 6 | 8) {
-                continue;
-            }
-            reds.insert(x);
-            for y in 0..N_HEXES {
-                assert!(
-                    !(adjacent(x, y) && matches!(b.hex_number[y], 6 | 8)),
-                    "seed {seed}: red numbers on {x} and {y}"
-                );
-            }
-        }
+        reds.extend((0..N_HEXES).filter(|&h| matches!(b.hex_number[h], 6 | 8)));
         deserts.insert(b.desert);
         off_spiral += u32::from(spirals_of(&b).is_empty());
     }
