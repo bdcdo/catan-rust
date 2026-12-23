@@ -4,6 +4,7 @@ members = [
     "crates/catan-core",
     "crates/catan-cli",
     "crates/catan-nn",
+    "crates/catan-obs",
     "crates/catan-py",
 ]
 
@@ -15,7 +16,13 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 catan-core = { path = "crates/catan-core" }
-catan-nn = { path = "crates/catan-nn" }
+members = [
+    "crates/catan-core",
+    "crates/catan-cli",
+    "crates/catan-nn",
+    "crates/catan-obs",
+    "crates/catan-py",
+]
 
 # ---------------------------------------------------------------------------
 # Profiles live at the workspace root so every member shares them.
