@@ -7,7 +7,7 @@
 //! which is not the classic board under any of its twelve symmetries: six
 //! harbors coincide and three are one edge off. Engines that accept only the
 //! classic positions (Catanatron's adapter is one) turn such a board down, so
-//! the arena moves them. Only `port_masks` changes, which is all the rules read;
+//! the arena moves them: `port_edges` and `port_masks` both change, and
 //! `catan_core::topology::PORT_EDGES` does **not** describe an arena board.
 
 use catan_core::Board;
@@ -25,9 +25,10 @@ pub fn harbor_edge(i: usize) -> u8 {
 /// The board of the benchmark protocol for `seed`.
 pub fn benchmark_board(seed: u64) -> Board {
     let mut board = Board::shuffled(seed);
+    board.port_edges = core::array::from_fn(harbor_edge);
     board.port_masks = [0; N_PORT_KINDS];
-    for (i, &kind) in board.port_kind.iter().enumerate() {
-        board.port_masks[kind as usize] |= EDGE_END_MASK[harbor_edge(i) as usize];
+    for (&edge, &kind) in board.port_edges.iter().zip(&board.port_kind) {
+        board.port_masks[kind as usize] |= EDGE_END_MASK[edge as usize];
     }
     board
 }
@@ -44,6 +45,10 @@ mod tests {
             let union = b.port_masks.iter().fold(0u64, |a, &m| a | m);
             let sum: u32 = b.port_masks.iter().map(|m| m.count_ones()).sum();
             assert_eq!((union.count_ones(), sum), (18, 18), "seed {seed}");
+            for (&edge, &kind) in b.port_edges.iter().zip(&b.port_kind) {
+                let ends = EDGE_END_MASK[edge as usize];
+                assert_eq!(b.port_masks[kind as usize] & ends, ends, "seed {seed}");
+            }
         }
         for i in 0..N_PORTS {
             assert!(BOUNDARY_EDGES & (1u128 << harbor_edge(i)) != 0);

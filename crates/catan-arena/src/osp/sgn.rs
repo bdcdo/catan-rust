@@ -14,8 +14,6 @@ use catan_core::topology::coords::{CORNER_OFFSETS, hex_center};
 use catan_core::topology::*;
 use serde_json::{Value, json};
 
-use crate::board::harbor_edge;
-
 pub type Hex = (i8, i8);
 pub type Intersection = [Hex; 3];
 pub type Path = [Intersection; 2];
@@ -200,7 +198,7 @@ pub fn board_json(board: &Board) -> Value {
     let harbors: Vec<Value> = (0..N_PORTS)
         .map(|i| {
             json!({
-                "path": path(harbor_edge(i)),
+                "path": path(board.port_edges[i]),
                 "hCode": HARBOR_CODES[board.port_kind[i] as usize],
             })
         })
@@ -208,8 +206,8 @@ pub fn board_json(board: &Board) -> Value {
     json!({"tiles": tiles, "harbors": harbors, "robber": hex(board.desert)})
 }
 
-/// Build a `Board` from another referee's `board`. Harbors may be on any path:
-/// they end up in `port_masks`, which is what the rules read.
+/// Build a `Board` from another referee's `board`. Its nine harbors may be on
+/// any coastal paths and listed in any order.
 pub fn read_board(v: &Value) -> Result<Board, String> {
     let tiles = v["tiles"].as_array().ok_or("board without tiles")?;
     let mut resources = [None; N_HEXES];
@@ -244,19 +242,31 @@ pub fn read_board(v: &Value) -> Result<Board, String> {
         return Err("a number token on more than three hexes is not supported".into());
     }
 
-    let harbors = v["harbors"].as_array().ok_or("board without harbors")?;
-    let mut board = Board::new(hex_resource, numbers, [GENERIC_PORT; N_PORTS]);
-    board.port_masks = [0; N_PORT_KINDS];
-    for (i, harbor) in harbors.iter().enumerate() {
-        let e = path_id(&harbor["path"]).ok_or("harbor off the classic board")?;
+    let listed = v["harbors"].as_array().ok_or("board without harbors")?;
+    let mut harbors = Vec::with_capacity(N_PORTS);
+    for harbor in listed {
+        let edge = path_id(&harbor["path"]).ok_or("harbor off the classic board")?;
+        let spot = COASTLINE
+            .iter()
+            .position(|&c| c == edge)
+            .ok_or("harbor away from the coast")?;
         let kind = harbor["hCode"]
             .as_str()
             .and_then(|code| HARBOR_CODES.iter().position(|&c| c == code))
             .ok_or("unknown harbor code")?;
-        board.port_masks[kind] |= EDGE_END_MASK[e as usize];
-        if let Some(slot) = board.port_kind.get_mut(i) {
-            *slot = kind as u8;
-        }
+        harbors.push((spot, edge, kind as u8));
+    }
+    if harbors.len() != N_PORTS {
+        return Err("only boards with nine harbors are supported".into());
+    }
+    // `Board` keeps its harbors in coastline order.
+    harbors.sort_unstable();
+    let mut board = Board::new(hex_resource, numbers, [GENERIC_PORT; N_PORTS]);
+    board.port_masks = [0; N_PORT_KINDS];
+    for (i, &(_, edge, kind)) in harbors.iter().enumerate() {
+        board.port_edges[i] = edge;
+        board.port_kind[i] = kind;
+        board.port_masks[kind as usize] |= EDGE_END_MASK[edge as usize];
     }
     Ok(board)
 }
@@ -314,12 +324,16 @@ mod tests {
         for seed in 0..40 {
             let board = benchmark_board(seed);
             let back = read_board(&board_json(&board)).unwrap();
-            assert_eq!(back.hex_resource, board.hex_resource);
-            assert_eq!(back.hex_number, board.hex_number);
-            assert_eq!(back.port_masks, board.port_masks);
-            assert_eq!(back.port_kind, board.port_kind);
-            assert_eq!(back.desert, board.desert);
+            assert_eq!(back, board);
         }
+    }
+
+    #[test]
+    fn the_order_harbors_are_listed_in_does_not_matter() {
+        let board = benchmark_board(3);
+        let mut listed = board_json(&board);
+        listed["harbors"].as_array_mut().unwrap().reverse();
+        assert_eq!(read_board(&listed).unwrap(), board);
     }
 
     #[test]

@@ -24,7 +24,8 @@ The board is `Board::shuffled(seed)` (resources and harbor kinds permuted,
 number tokens in the canonical spiral order) with the nine harbors moved to the
 classic frame's positions. `catan-core` currently spaces them differently; see
 [ROADMAP.md](ROADMAP.md#known-gaps). `Board::standard` is not used: its desert
-is always in the centre. #29 adds random spirals and tokens, which will be
+is always in the centre. `catan-core` also has `Board::random_spiral` and
+`Board::random_tokens`; version 1 uses neither, and adopting them would be
 protocol version 2.
 
 ## The information set

@@ -55,7 +55,7 @@ Each phase ends at a gate.
 |---|---|
 | #22, #32 | protocol and arena |
 | #20 | observation view: a policy cannot read hidden state. **Blocks every bot measurement** |
-| #29 | random boards, no adjacent 6 and 8, the 12 board symmetries |
+| #29 | random boards, no adjacent 6 and 8, the 12 board symmetries (merged in #34) |
 | #26 | opponent ladder: random, weighted, value function, alpha-beta |
 
 **Gate:** the permutation-invariance test of #20 is green for every policy, and a
@@ -101,7 +101,7 @@ Found while building the arena; each belongs in `catan-core`.
 - **Harbor positions.** `catan-core` spaces harbors 3-3-4 from coastline edge 0,
   which matches the classic board under none of its twelve symmetries (six of
   nine harbors coincide at best). The arena moves them (`board.rs`), so a policy
-  trained on core boards meets a slightly different coast. Fix in core, with #29.
+  trained on core boards meets a slightly different coast. Fix in core.
 - **Dice.** The roll's two faces are not exposed, and dice share a generator with
   steals and development cards. The arena rolls its own stream and repeats the
   three lines of `apply` that resolve a roll, held to the engine by a test.
