@@ -5,7 +5,9 @@ From ``python/``::
     pip install -e '.[modal]' && modal setup
     modal run -m experiments.modal_runner --config experiments/configs/t1_smoke.json
 
-The record and the weights come back to this machine, so the ledger stays in git.
+The image compiles ``catan-py`` from this checkout, so ``env: catan`` runs the
+engine as it is here. The record and the weights come back to this machine, so
+the ledger stays in git.
 Tier T3 is open: choose the hardware with ``CATAN_T3_GPU`` and the hard limit
 with ``CATAN_T3_HOURS`` (Modal caps a call at 24 h).
 """
@@ -33,11 +35,28 @@ from .tiers import TIERS
 GRACE = 20 * 60
 T3_GPU = os.environ.get("CATAN_T3_GPU", "H100")
 T3_HOURS = min(float(os.environ.get("CATAN_T3_HOURS", "12")), 24)
+# The engine and the game generation run on CPU; Modal reserves 0.125 cores
+# unless asked.
+CPUS = 8
+# The checkout on this machine. In the container this file sits elsewhere and
+# the image is already built, so nothing is read from there.
+REPO = Path(__file__).resolve().parents[2]
 
 app = modal.App("catan-train")
 image = (
     modal.Image.debian_slim(python_version="3.12")
+    .apt_install("build-essential", "curl")
+    # No default toolchain: rustup takes the one rust-toolchain.toml pins.
+    .run_commands(
+        "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none"
+    )
     .uv_pip_install("torch==2.16.0", "numpy==2.5.5")
+)
+for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
+    image = image.add_local_file(REPO / name, f"/src/{name}", copy=True)
+image = (
+    image.add_local_dir(REPO / "crates", "/src/crates", copy=True)
+    .run_commands('PATH="$HOME/.cargo/bin:$PATH" pip install /src/crates/catan-py')
     .env({"CATAN_T3_GPU": T3_GPU, "CATAN_T3_HOURS": str(T3_HOURS)})
     .add_local_python_source("catan_train", "experiments")
 )
@@ -49,7 +68,12 @@ def _remote(config: dict, commit: str) -> tuple[dict, bytes]:
     return record, (out / record["weights"]["file"]).read_bytes()
 
 
-@app.function(image=image, gpu=list(TIERS["T1"].gpus), timeout=int(TIERS["T1"].max_seconds + GRACE))
+@app.function(
+    image=image,
+    gpu=list(TIERS["T1"].gpus),
+    cpu=CPUS,
+    timeout=int(TIERS["T1"].max_seconds + GRACE),
+)
 def run_t1(config: dict, commit: str):
     return _remote(config, commit)
 
@@ -58,12 +82,12 @@ def run_t1(config: dict, commit: str):
 T2_GPU = [g + "!" if g == "H100" else g for g in TIERS["T2"].gpus]
 
 
-@app.function(image=image, gpu=T2_GPU, timeout=int(TIERS["T2"].max_seconds + GRACE))
+@app.function(image=image, gpu=T2_GPU, cpu=CPUS, timeout=int(TIERS["T2"].max_seconds + GRACE))
 def run_t2(config: dict, commit: str):
     return _remote(config, commit)
 
 
-@app.function(image=image, gpu=T3_GPU, timeout=int(T3_HOURS * 3600))
+@app.function(image=image, gpu=T3_GPU, cpu=CPUS, timeout=int(T3_HOURS * 3600))
 def run_t3(config: dict, commit: str):
     return _remote(config, commit)
 
@@ -72,8 +96,6 @@ def run_t3(config: dict, commit: str):
 def main(config: str):
     cfg = json.loads(Path(config).read_text())
     validate_config(cfg)
-    if cfg["env"] != "mock":
-        raise SystemExit("the Modal image does not build catan-py yet")
     inputs = input_files(cfg)
     if inputs:
         raise SystemExit(f"local input files are not uploaded yet: {inputs}")
