@@ -68,3 +68,21 @@ jobs:
           key: bmi2
       - run: cargo test --workspace --locked
       - run: cargo test --workspace --release --locked
+
+  # The extension as Python sees it. `cargo test` above covers the Rust behind
+  # it; this covers the bindings and the wheel build.
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: python
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "maturin>=1.9,<2" numpy pytest
+      - run: pip install ./crates/catan-py
+      - run: pytest -q crates/catan-py/tests/test_smoke.py
