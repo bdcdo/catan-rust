@@ -16,6 +16,7 @@ pub mod action;
 pub mod board;
 pub mod cards;
 pub mod counters;
+pub mod event;
 pub mod legal;
 pub mod policy;
 pub mod rng;

@@ -36,7 +36,7 @@ python/catan_train        PyTorch training (#33)
 | `catan-core` | exists | state, rules, generation, board |
 | `catan-cli` | exists | playout and inspection binary |
 | `catan-arena` | exists | paired-board duels, four-player comparisons, SPRT, ratings, Open Seat Protocol. Depends on `catan-core` only; will take bots from `catan-bots` |
-| `catan-obs` | planned | `Event` / `apply_observed`, `BeliefTracker`, `determinize()`, `GraphObs` |
+| `catan-obs` | exists | `ObserverView`, `BeliefTracker`, `determinize()`, graph encoding; `Event` / `apply_observed` live in `catan-core` |
 | `catan-bots` | planned | `Evaluator` (4-player vector value), alpha-beta, turn search, SO-ISMCTS |
 | `catan-nn` | planned | inference for `MlpNet` and `BoardGNN` (`.ctnn`), no Python or GIL |
 | `catan-py` | planned | thick `simulate()` and batched zero-copy `VecEnv` |
@@ -53,7 +53,7 @@ Each phase ends at a gate.
 | Issue | Work |
 |---|---|
 | #22, #32 | protocol and arena |
-| #20 | observation view: a policy cannot read hidden state. **Blocks every bot measurement** |
+| #20 | observation view (`catan-obs`, merged in #36). `Policy` still receives the whole state, so nothing enforces its use |
 | #29 | random boards, no adjacent 6 and 8, the 12 board symmetries (merged in #34) |
 | #26 | opponent ladder: random, weighted, value function, alpha-beta |
 

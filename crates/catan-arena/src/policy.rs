@@ -1,9 +1,9 @@
 //! The built-in policies, and how a seat is named on the command line.
 //!
-//! Neither policy reads the state, so their results do not depend on #20 (a
-//! policy can see the whole `GameState`). A policy that does read it is playing
-//! with open hands until #20 lands, and `docs/BENCHMARK.md` says how to label
-//! that.
+//! Neither policy reads the state, which matters because `Policy` hands over the
+//! whole `GameState`. A policy that reads hidden cards from it, instead of going
+//! through `catan-obs`, is playing with open hands, and `docs/BENCHMARK.md` says
+//! how to label that.
 
 use catan_core::action::K_BUY_DEV;
 use catan_core::legal::{LegalActions, flag};

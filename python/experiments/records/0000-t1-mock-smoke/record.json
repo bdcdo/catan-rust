@@ -1,0 +1,122 @@
+{
+  "id": 0,
+  "status": "smoke",
+  "started_utc": "2026-12-23T18:00:10+00:00",
+  "commit": "a6b3132b2b437156ebd346aedb5af6d0a8cf7ee0",
+  "tier": "T1",
+  "seed": 1,
+  "budget_seconds": 240,
+  "train_seconds": 153.9,
+  "total_seconds": 178.1,
+  "hardware": {
+    "device": "cpu",
+    "gpu": null,
+    "cpus": 4,
+    "machine": "x86_64",
+    "torch": "2.16.0+cpu",
+    "python": "3.12.3"
+  },
+  "hardware_in_tier": false,
+  "params": 468917,
+  "model": {
+    "width": 72,
+    "layers": 6,
+    "f_hex": 18,
+    "f_vertex": 15,
+    "f_edge": 5,
+    "f_global": 78,
+    "obs_schema": 0,
+    "aux_dim": 20
+  },
+  "weights": {
+    "file": "t1-mock-smoke-s1.ctnn",
+    "sha256": "c68d636b538672a8eb0220b6f41a3583e905315ac40a8396b4b73f8c3b07391b"
+  },
+  "metrics": {
+    "imitation": {
+      "loss": 3.351557970046997,
+      "policy_loss": 1.8933254480361938,
+      "value_loss": 1.138017177581787,
+      "aux_loss": 1.280861735343933,
+      "accuracy": 0.2405063360929489,
+      "steps": 68,
+      "records": 4175,
+      "seconds": 34.136577269000014
+    },
+    "ppo": {
+      "loss": 0.5581291001290083,
+      "policy_loss": -0.023686022293986753,
+      "value_loss": 0.9509791247546673,
+      "entropy": 1.8929944038391113,
+      "anchor_kl": 0.08703609183430672,
+      "iterations": 6,
+      "decisions": 5605,
+      "seconds": 100.236034276
+    },
+    "exit": {
+      "loss": 3.038602828979492,
+      "policy_loss": 1.7211027145385742,
+      "value_loss": 1.0066272020339966,
+      "iterations": 1,
+      "seconds": 19.527371201999983
+    }
+  },
+  "eval": {
+    "baseline": "random",
+    "win_rate": 0.740234375,
+    "elo": 372.76352948825956,
+    "elo_ci95": [
+      326.85706360725266,
+      425.3975450579472
+    ],
+    "blocks": 32,
+    "games": 128,
+    "truncated_games": 31,
+    "sprt": {
+      "elo0": 0.0,
+      "elo1": 20.0,
+      "alpha": 0.05,
+      "beta": 0.05,
+      "llr": 14.053662391783002,
+      "bounds": [
+        -2.9444389791664403,
+        2.9444389791664403
+      ],
+      "verdict": "H1"
+    }
+  },
+  "config": {
+    "name": "t1-mock-smoke",
+    "tier": "T1",
+    "budget_seconds": 240,
+    "env": "mock",
+    "seed": 1,
+    "baseline": "random",
+    "stages": {
+      "imitation": {
+        "share": 0.4,
+        "num_envs": 16,
+        "teacher_games": 48,
+        "epochs": 4
+      },
+      "ppo": {
+        "share": 0.4,
+        "num_envs": 16,
+        "iterations": 8,
+        "snapshot_every": 2
+      },
+      "exit": {
+        "share": 0.2,
+        "num_envs": 8,
+        "iterations": 1,
+        "games_per_iter": 8,
+        "simulations": 8,
+        "train_steps": 16
+      }
+    },
+    "eval": {
+      "num_envs": 16,
+      "max_blocks": 64
+    }
+  }
+}
