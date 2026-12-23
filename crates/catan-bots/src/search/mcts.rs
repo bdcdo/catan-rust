@@ -7,6 +7,8 @@
 //! parent's visits, and it is `max^n`: whoever moves at a node maximises their
 //! own component of the value vector.
 
+use std::time::{Duration, Instant};
+
 use catan_core::{Action, Board, GameState, LegalActions, N_PLAYERS, Phase, rules};
 
 use super::Search;
@@ -22,6 +24,9 @@ const MAX_PATH: usize = 256;
 #[derive(Clone, Copy, Debug)]
 pub struct MctsConfig {
     pub iterations: u32,
+    /// Iterate until this much time has passed, ignoring `iterations`. The
+    /// choice then depends on the machine's speed.
+    pub time_budget: Option<Duration>,
     /// Exploration constant of PUCT.
     pub c_puct: f32,
 }
@@ -30,6 +35,7 @@ impl Default for MctsConfig {
     fn default() -> Self {
         MctsConfig {
             iterations: 600,
+            time_budget: None,
             c_puct: 0.6,
         }
     }
@@ -200,9 +206,19 @@ impl<E: Evaluator, D: Determinizer> Search for SoIsmctsBot<E, D> {
         self.arena.clear();
         self.arena.push(Node::new(Action::new(0, 0), observer, 1.0));
         let mut path = Vec::new();
-        for _ in 0..self.config.iterations.max(1) {
+        let start = Instant::now();
+        let mut done = 0u32;
+        loop {
             let s = super::sample_world(&mut self.determinizer, view, board, &mut self.rng);
             self.iterate(s, board, observer, &mut path);
+            done += 1;
+            let spent = match self.config.time_budget {
+                Some(budget) => start.elapsed() >= budget,
+                None => done >= self.config.iterations,
+            };
+            if spent {
+                break;
+            }
         }
 
         // Most visited; then better valued; then first in canonical order.

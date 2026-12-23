@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from Catanatron (https://github.com/bcollazo/catanatron).
+
 //! The weights, as data, and the weighted sum.
 
 use catan_core::cards::HAND_LIMIT;

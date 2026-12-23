@@ -3,14 +3,24 @@
 //! takes the `ladder` binary and far more games.
 
 use catan_bots::bot::Kind;
-use catan_bots::ladder;
+use catan_bots::ladder::{self, Match};
 
 fn threads() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
+fn untimed(challenger: Kind, field: Kind, seed: u64, games: u64) -> Match {
+    Match {
+        challenger,
+        field,
+        seed,
+        games,
+        time_budget: None,
+    }
+}
+
 fn assert_beats(challenger: Kind, field: Kind, games: u64, floor: f64) {
-    let r = ladder::run(challenger, field, 11, games, threads());
+    let r = ladder::run(untimed(challenger, field, 11, games), threads());
     assert_eq!(r.stalemates, 0);
     assert!(
         r.win_rate() > floor,
@@ -41,8 +51,8 @@ fn the_searches_dominate_random() {
 
 #[test]
 fn a_match_does_not_depend_on_the_thread_count() {
-    let one = ladder::run(Kind::Value, Kind::Weighted, 3, 8, 1);
-    let many = ladder::run(Kind::Value, Kind::Weighted, 3, 8, 4);
+    let m = untimed(Kind::Value, Kind::Weighted, 3, 8);
+    let (one, many) = (ladder::run(m, 1), ladder::run(m, 4));
     assert_eq!(one.wins, many.wins);
     assert_eq!(one.decisions_per_game, many.decisions_per_game);
 }

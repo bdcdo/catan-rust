@@ -179,3 +179,16 @@ Benchmark numbers are only comparable within a single runner class. Do not set
 `target-cpu=native` in `.cargo/config.toml`: it silently invalidates every
 baseline comparison, and on Zen 1/2 it selects a `pdep` path that is microcoded
 and 6-100x slower than the portable fallback.
+
+## License
+
+MIT ([LICENSE](LICENSE)), with one exception. These files are ported from
+[Catanatron](https://github.com/bcollazo/catanatron) and stay under its licence,
+GPL-3.0-or-later ([text](LICENSES/GPL-3.0-or-later.txt)); each says so in an SPDX
+header:
+
+- `crates/catan-bots/src/eval/features.rs`
+- `crates/catan-bots/src/eval/value.rs`
+
+`catan-bots` compiles them in, so redistributing anything that links that crate
+has to follow the GPL. `catan-core` and `catan-cli` do not depend on it.

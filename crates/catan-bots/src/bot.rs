@@ -1,5 +1,7 @@
-//! The two baselines that do not look ahead, the adapter
+//! The baselines that do not look ahead, the adapter
 //! to the engine, and the enum that seats different bots at one table.
+
+use std::time::Duration;
 
 use catan_core::action::*;
 use catan_core::policy::Policy;
@@ -17,6 +19,17 @@ pub struct Seated<B>(pub B);
 impl<B: Search> Policy for Seated<B> {
     fn choose(&mut self, s: &GameState, board: &Board, la: &LegalActions, _n: u32) -> u32 {
         self.0.decide(&PlayerView::new(s, s.current), board, la)
+    }
+}
+
+/// Always the first legal action. The same position always gets the same move,
+/// which is what makes a replay bug obvious.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FirstBot;
+
+impl Search for FirstBot {
+    fn decide(&mut self, _view: &PlayerView<'_>, _board: &Board, _la: &LegalActions) -> u32 {
+        0
     }
 }
 
@@ -99,6 +112,7 @@ impl Search for WeightedRandomBot {
 /// Every bot in the ladder, so a mixed table stays statically dispatched.
 #[derive(Clone)]
 pub enum AnyBot {
+    First(FirstBot),
     Random(RandomBot),
     Weighted(WeightedRandomBot),
     Value(ValueFunctionBot),
@@ -110,6 +124,7 @@ pub enum AnyBot {
 /// The ladder, weakest rung first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    First,
     Random,
     Weighted,
     Value,
@@ -119,7 +134,8 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 7] = [
+        Kind::First,
         Kind::Random,
         Kind::Weighted,
         Kind::Value,
@@ -130,6 +146,7 @@ impl Kind {
 
     pub fn name(self) -> &'static str {
         match self {
+            Kind::First => "first",
             Kind::Random => "random",
             Kind::Weighted => "weighted",
             Kind::Value => "value",
@@ -142,6 +159,7 @@ impl Kind {
     /// The bot with its default settings.
     pub fn build(self, seed: u64) -> AnyBot {
         match self {
+            Kind::First => AnyBot::First(FirstBot),
             Kind::Random => AnyBot::Random(RandomBot::new(seed)),
             Kind::Weighted => AnyBot::Weighted(WeightedRandomBot::new(seed)),
             Kind::Value => AnyBot::Value(ValueFunctionBot::new(seed, ValueWeights::CATANATRON)),
@@ -152,9 +170,22 @@ impl Kind {
     }
 }
 
+impl AnyBot {
+    /// Gives each decision of alpha-beta and MCTS this much wall-clock. The
+    /// other bots do not search against a clock and are left as they are.
+    pub fn set_time_budget(&mut self, budget: Duration) {
+        match self {
+            AnyBot::AlphaBeta(b) => b.time_budget = Some(budget),
+            AnyBot::Mcts(b) => b.config.time_budget = Some(budget),
+            _ => {}
+        }
+    }
+}
+
 impl Search for AnyBot {
     fn decide(&mut self, view: &PlayerView<'_>, board: &Board, la: &LegalActions) -> u32 {
         match self {
+            AnyBot::First(b) => b.decide(view, board, la),
             AnyBot::Random(b) => b.decide(view, board, la),
             AnyBot::Weighted(b) => b.decide(view, board, la),
             AnyBot::Value(b) => b.decide(view, board, la),

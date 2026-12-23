@@ -4,6 +4,8 @@
 //! minimises it. A ply is one of Catanatron's actions (`docs/M3-adapter.md` §9):
 //! forced actions use up depth, and a two-position play is one edge.
 
+use std::time::{Duration, Instant};
+
 use catan_core::{Action, Board, GameState, LegalActions, Phase, rules};
 
 use super::Search;
@@ -11,15 +13,24 @@ use crate::chance::{candidates, index_of, is_continuation, outcomes, resolve_dis
 use crate::eval::{Score, ValueWeights};
 use crate::view::{PlayerView, UniformDeterminizer};
 
+/// Deepest iteration tried under a time budget.
+const MAX_DEPTH: u32 = 16;
+
 #[derive(Clone, Debug)]
 pub struct ExpectiAlphaBetaBot<S = ValueWeights> {
     pub scorer: S,
     pub depth: u32,
+    /// Deepen one ply at a time until this much time has passed, ignoring
+    /// `depth`. An iteration cut short is thrown away; depth 1 always finishes.
+    /// The choice then depends on the machine's speed.
+    pub time_budget: Option<Duration>,
     /// Catanatron passes the alpha-beta window into the children of a chance
     /// node, which can cut a branch whose expectation was not yet settled. Set
     /// this to reproduce that; by default the window is reopened there.
     pub catanatron_pruning: bool,
     rng: u64,
+    deadline: Option<Instant>,
+    expired: bool,
 }
 
 impl ExpectiAlphaBetaBot {
@@ -35,8 +46,11 @@ impl<S: Score> ExpectiAlphaBetaBot<S> {
         ExpectiAlphaBetaBot {
             scorer,
             depth: 2,
+            time_budget: None,
             catanatron_pruning: false,
             rng: catan_core::rng::seed_state(seed),
+            deadline: None,
+            expired: false,
         }
     }
 
@@ -53,7 +67,8 @@ impl<S: Score> ExpectiAlphaBetaBot<S> {
         alpha: f64,
         beta: f64,
     ) -> f64 {
-        if depth == 0 || s.phase == Phase::GameOver {
+        self.expired |= self.deadline.is_some_and(|d| Instant::now() >= d);
+        if self.expired || depth == 0 || s.phase == Phase::GameOver {
             return self.leaf(s, board, me);
         }
         let actions = candidates(s, &rules::generate(s));
@@ -141,15 +156,26 @@ impl<S: Score> Search for ExpectiAlphaBetaBot<S> {
         }
         let s = super::sample_world(&mut UniformDeterminizer, view, board, &mut self.rng);
         let actions = candidates(&s, la);
-        let (_, a) = self.best(
-            &s,
-            board,
-            view.seat(),
-            &actions,
-            self.depth.max(1),
-            f64::NEG_INFINITY,
-            f64::INFINITY,
-        );
+        let me = view.seat();
+        let search = |bot: &mut Self, depth| {
+            let (lo, hi) = (f64::NEG_INFINITY, f64::INFINITY);
+            bot.best(&s, board, me, &actions, depth, lo, hi).1
+        };
+        let Some(budget) = self.time_budget else {
+            let a = search(self, self.depth.max(1));
+            return index_of(la, a);
+        };
+        let deadline = Instant::now() + budget;
+        let mut a = search(self, 1);
+        (self.deadline, self.expired) = (Some(deadline), false);
+        for depth in 2..=MAX_DEPTH {
+            let deeper = search(self, depth);
+            if self.expired || Instant::now() >= deadline {
+                break;
+            }
+            a = deeper;
+        }
+        (self.deadline, self.expired) = (None, false);
         index_of(la, a)
     }
 }

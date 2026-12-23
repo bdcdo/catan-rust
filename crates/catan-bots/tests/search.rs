@@ -3,9 +3,11 @@
 
 mod common;
 
+use std::time::Duration;
+
 use catan_bots::bot::Kind;
 use catan_bots::chance::{candidates, outcomes, resolve_discards};
-use catan_bots::search::{ExpectiAlphaBetaBot, ValueFunctionBot};
+use catan_bots::search::{ExpectiAlphaBetaBot, SoIsmctsBot, ValueFunctionBot};
 use catan_bots::{Evaluator, HeuristicEvaluator, PlayerView, Search, ValueWeights};
 use catan_core::action::{K_BUY_DEV, K_ROLL, K_STEAL_FROM};
 use catan_core::{GameState, Phase, rules};
@@ -101,6 +103,33 @@ fn every_bot_is_deterministic_under_a_seed() {
         }
     }
     assert_eq!(common::positions(1, 1)[0].1.phase, Phase::SetupSettlement);
+}
+
+/// With no time at all, each search still finishes its smallest unit of work.
+#[test]
+fn a_spent_time_budget_leaves_depth_one_and_one_iteration() {
+    for (board, s) in common::positions(2, 29) {
+        let la = rules::generate(&s);
+        let view = PlayerView::new(&s, s.current);
+
+        let mut timed = ExpectiAlphaBetaBot::new(5);
+        timed.time_budget = Some(Duration::ZERO);
+        let mut shallow = ExpectiAlphaBetaBot::new(5);
+        shallow.depth = 1;
+        assert_eq!(
+            timed.decide(&view, &board, &la),
+            shallow.decide(&view, &board, &la)
+        );
+
+        let mut timed = SoIsmctsBot::new(5, HeuristicEvaluator::default());
+        timed.config.time_budget = Some(Duration::ZERO);
+        let mut single = SoIsmctsBot::new(5, HeuristicEvaluator::default());
+        single.config.iterations = 1;
+        assert_eq!(
+            timed.decide(&view, &board, &la),
+            single.decide(&view, &board, &la)
+        );
+    }
 }
 
 /// A network would be an `Evaluator`, so one has to fit every search.

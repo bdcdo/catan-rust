@@ -4,7 +4,8 @@ description = "Evaluators, baseline bots and search over catan-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# MIT, except the files ported from Catanatron (see the root README).
+license = "MIT AND GPL-3.0-or-later"
 
 [lib]
 bench = false

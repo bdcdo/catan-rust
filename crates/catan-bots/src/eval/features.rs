@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from Catanatron (https://github.com/bcollazo/catanatron).
+
 //! The features of Catanatron's `base_fn` (`players/value.py` and
 //! `features.py` at `d3f4ad05`), computed from a [`PlayerView`].
 //!
