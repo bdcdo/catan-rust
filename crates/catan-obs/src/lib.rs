@@ -24,7 +24,6 @@
 pub mod belief;
 mod determinize;
 pub mod graph;
-pub mod policy;
 pub mod view;
 
 pub use belief::{BeliefTracker, HandBelief};
@@ -32,7 +31,6 @@ pub use graph::{
     EncodeOptions, F_E, F_G, F_H, F_V, GraphObs, GraphObsMut, action_from_index, action_index,
     encode,
 };
-pub use policy::{Hygienic, ObservedPolicy};
 pub use view::{ObserverView, SeatView, absolute_seat, relative_seat};
 
 pub use catan_core::action::ACTION_SPACE;

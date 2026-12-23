@@ -7,18 +7,22 @@
 use catan_core::action::Action;
 use catan_core::board::Board;
 use catan_core::cards::*;
-use catan_core::event::{EventBuf, apply_observed};
+use catan_core::event::{Event, apply_observed};
 use catan_core::policy::{Policy, RandomPolicy};
 use catan_core::rules;
 use catan_core::state::{GameState, N_PLAYERS, Phase};
 use catan_obs::BeliefTracker;
+
+/// The engine's own invariant checker.
+#[path = "../../../catan-core/tests/common/mod.rs"]
+mod engine;
 
 pub struct Game {
     pub board: Board,
     pub state: GameState,
     pub trackers: [BeliefTracker; N_PLAYERS],
     /// The events of the last action.
-    pub events: EventBuf,
+    pub events: Vec<Event>,
     policy: RandomPolicy,
 }
 
@@ -29,7 +33,7 @@ impl Game {
             state: GameState::new(seed, &board),
             board,
             trackers: std::array::from_fn(|p| BeliefTracker::new(p as u8)),
-            events: EventBuf::new(),
+            events: Vec::with_capacity(8),
             policy: RandomPolicy::new(seed ^ 0x5eed),
         }
     }
@@ -49,8 +53,10 @@ impl Game {
             .choose(&self.state, &self.board, &legal, legal.count());
         let a = legal.select(k);
         self.events.clear();
-        apply_observed(&mut self.state, &self.board, a, &mut self.events);
-        for event in self.events.as_slice() {
+        apply_observed(&mut self.state, &self.board, a, &mut |e| {
+            self.events.push(e)
+        });
+        for event in &self.events {
             for tracker in &mut self.trackers {
                 tracker.observe(event);
             }
@@ -70,33 +76,17 @@ impl Game {
     }
 }
 
-/// The conservation laws and cached fields any reachable state satisfies.
-pub fn assert_valid(s: &GameState) {
-    for r in 0..N_RESOURCES {
-        let held: u32 = s.players.iter().map(|p| p.hand[r] as u32).sum();
-        assert_eq!(held + s.bank[r] as u32, 19, "resource {r} not conserved");
+/// Everything the engine holds true of a reachable state, and that nobody is
+/// sitting on a win they should already have claimed.
+pub fn assert_valid(s: &GameState, board: &Board) {
+    engine::check_invariants(s, board);
+    if s.phase == Phase::GameOver {
+        return;
     }
-    for k in 0..N_DEV_KINDS {
-        let out: u32 = s
-            .players
-            .iter()
-            .map(|p| p.devs[k] as u32 + p.devs_played[k] as u32)
-            .sum();
-        assert_eq!(
-            out + s.dev_deck[k] as u32,
-            DEV_DECK_START[k] as u32,
-            "dev kind {k} not conserved"
-        );
-        assert!(
-            s.bought_this_turn[k] <= s.players[s.owner() as usize].devs[k],
-            "the owner bought a card they do not hold"
-        );
-    }
-    for p in 0..N_PLAYERS {
-        assert_eq!(s.players[p].vps, s.recompute_vps(p), "stale vps for {p}");
-    }
-    assert_eq!(s.recompute_occupancy(), (s.occupied, s.blocked));
-    if s.phase != Phase::GameOver {
-        assert!(s.players[s.owner() as usize].vps < WINNING_VPS);
+    for p in 0..N_PLAYERS as u8 {
+        // Longest road can arrive on somebody else's turn.
+        let off_turn = p != s.owner() && s.longest_road_holder == p;
+        let most = WINNING_VPS - 1 + if off_turn { 2 } else { 0 };
+        assert!(s.players[p as usize].vps <= most, "seat {p} already won");
     }
 }

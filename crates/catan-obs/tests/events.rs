@@ -8,7 +8,7 @@ use std::mem::{Discriminant, discriminant};
 use catan_core::action::K_ROLL;
 use catan_core::board::Board;
 use catan_core::cards::*;
-use catan_core::event::{Event, EventBuf, apply_observed};
+use catan_core::event::{Event, apply_observed};
 use catan_core::policy::{Policy, RandomPolicy};
 use catan_core::rules;
 use catan_core::state::{GameState, Phase};
@@ -23,18 +23,19 @@ fn observing_a_game_does_not_change_it_and_the_log_is_true() {
         let mut plain = GameState::new(seed, &board);
         let mut observed = plain;
         let mut policy = RandomPolicy::new(seed);
-        let mut log = EventBuf::new();
+        let mut log = Vec::new();
         while plain.phase != Phase::GameOver {
             let legal = rules::generate(&plain);
             let a = legal.select(policy.choose(&plain, &board, &legal, legal.count()));
             let before = plain;
             log.clear();
             rules::apply(&mut plain, &board, a);
-            apply_observed(&mut observed, &board, a, &mut log);
+            apply_observed(&mut observed, &board, a, &mut |e| log.push(e));
             assert_eq!(plain.fingerprint(), observed.fingerprint(), "after {a:?}");
 
             let mut roll = None;
-            for &e in log.as_slice() {
+            assert!(log.len() <= 5);
+            for &e in &log {
                 kinds.insert(discriminant(&e));
                 match e {
                     Event::DiceRolled { roll: n, .. } => roll = Some(n),

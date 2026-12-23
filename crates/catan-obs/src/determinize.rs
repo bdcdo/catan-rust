@@ -3,18 +3,16 @@
 use catan_core::board::Board;
 use catan_core::cards::*;
 use catan_core::rng;
-use catan_core::state::{GameState, Phase};
+use catan_core::state::{GameState, N_PLAYERS, Phase};
 
 use crate::belief::BeliefTracker;
-use crate::view::{ObserverView, absolute_seat};
-
-const N_OPP: usize = 3;
+use crate::view::{N_OPPONENTS, ObserverView, absolute_seat, opponents};
 
 /// Keeps a resource the expectation has written off, but the bounds still
 /// allow, reachable.
 const WEIGHT_FLOOR: f32 = 0.02;
 
-type Matrix = [[u8; N_RESOURCES]; N_OPP];
+type Matrix = [[u8; N_RESOURCES]; N_OPPONENTS];
 
 impl BeliefTracker {
     /// Sample a complete `GameState` that the observer cannot distinguish from
@@ -29,6 +27,11 @@ impl BeliefTracker {
     ///
     /// Sampling is weighted by the tracker's expectations and by the unseen
     /// development pool; it is not an exact draw from the posterior.
+    ///
+    /// # Panics
+    ///
+    /// If the tracker belongs to another seat, or its bounds contradict the
+    /// view because it was not fed this game's events.
     pub fn determinize(
         &self,
         view: &ObserverView,
@@ -48,22 +51,14 @@ impl BeliefTracker {
     }
 
     fn deal_resources(&self, view: &ObserverView, random: &mut u64, s: &mut GameState) {
-        let seats: [usize; N_OPP] =
-            std::array::from_fn(|i| absolute_seat(view.seat, i as u8 + 1) as usize);
+        let seats = opponents(view.seat);
         let supply = view.opponent_cards();
-        let size: [u8; N_OPP] = std::array::from_fn(|i| view.seats[i + 1].hand_size);
-
-        let mut low: Matrix = std::array::from_fn(|i| self.hand(seats[i] as u8).min);
-        let mut high: Matrix = std::array::from_fn(|i| self.hand(seats[i] as u8).max);
-        let consistent = residual(&low, &high, &size, &supply)
-            .is_some_and(|(need, left, cap)| feasible(&need, &left, &cap));
-        debug_assert!(consistent, "the tracker was not fed this game's events");
-        if !consistent {
-            low = [[0; N_RESOURCES]; N_OPP];
-            high = std::array::from_fn(|i| supply.map(|n| n.min(size[i])));
-        }
-        let (mut need, mut left, mut cap) =
-            residual(&low, &high, &size, &supply).expect("a view of a real game is consistent");
+        let size: [u8; N_OPPONENTS] = std::array::from_fn(|i| view.seats[i + 1].hand_size);
+        let low: Matrix = std::array::from_fn(|i| self.hand(seats[i] as u8).min);
+        let high: Matrix = std::array::from_fn(|i| self.hand(seats[i] as u8).max);
+        let (mut need, mut left, mut cap) = residual(&low, &high, &size, &supply)
+            .filter(|(need, left, cap)| feasible(need, left, cap))
+            .expect("the tracker was not fed this game's events");
 
         let mut hand = low;
         loop {
@@ -108,33 +103,39 @@ impl BeliefTracker {
     fn deal_devs(&self, view: &ObserverView, random: &mut u64, s: &mut GameState) {
         const VP: usize = VICTORY_POINT as usize;
         let mut pool = view.unseen_devs();
-        // The turn owner is dealt first: theirs is the only hand the rules
-        // constrain, since holding ten points on your own turn ends the game.
         let owner = view.turn_owner as usize;
-        let order = std::array::from_fn::<usize, 4, _>(|i| (owner + i) % 4);
+        // The observer's own seat needs nothing dealt.
+        let limits: [(u8, u8); N_PLAYERS] = std::array::from_fn(|rel| match rel {
+            0 => (0, 0),
+            _ => victory_card_limits(view, rel),
+        });
+        // Cards each seat must be dealt that are not victory cards.
+        let mut reserved: [u8; N_PLAYERS] = std::array::from_fn(|rel| match rel {
+            0 => 0,
+            _ => view.seats[rel].dev_count - limits[rel].1,
+        });
 
+        let order = std::array::from_fn::<usize, N_PLAYERS, _>(|i| (owner + i) % N_PLAYERS);
         for rel in order.into_iter().filter(|&rel| rel != 0) {
             let p = absolute_seat(view.seat, rel as u8) as usize;
             let count = view.seats[rel].dev_count;
+            let (at_least, at_most) = limits[rel];
+            reserved[rel] = 0;
+            let later: u8 = reserved.iter().sum();
+
             let mut devs = [0u8; N_DEV_KINDS];
-            let mut vp_cap = count;
-            let mut dealt = 0;
-            if rel == owner {
-                let short = WINNING_VPS.saturating_sub(view.seats[rel].public_vps);
-                if view.phase == Phase::GameOver {
-                    // The owner won, so holds at least what was missing.
-                    let n = short.min(count).min(pool[VP]);
-                    devs[VP] = n;
-                    pool[VP] -= n;
-                    dealt = n;
-                } else {
-                    vp_cap = short.saturating_sub(1);
-                }
-            }
-            for _ in dealt..count {
+            devs[VP] = at_least.min(pool[VP]);
+            pool[VP] -= devs[VP];
+            for dealt in devs[VP]..count {
                 let mut open = pool;
-                if devs[VP] >= vp_cap {
+                if devs[VP] >= at_most {
                     open[VP] = 0;
+                } else if count - dealt <= at_most - devs[VP]
+                    && pool.iter().sum::<u8>() - pool[VP] <= later
+                {
+                    // What is left that is not a victory card is spoken for.
+                    open = [0; N_DEV_KINDS];
+                    open[VP] = pool[VP];
                 }
                 let k = rng::draw_weighted(random, &mut open)
                     .expect("the unseen pool covers every unplayed card")
@@ -161,18 +162,40 @@ impl BeliefTracker {
     }
 }
 
+/// The fewest and most victory-point cards an opponent can be holding.
+///
+/// Ten points on your own turn ends the game, so nobody is dealt enough to have
+/// already won. Longest road is the one award that can arrive on somebody
+/// else's turn, so its holder may be sitting on ten or eleven until their own.
+fn victory_card_limits(view: &ObserverView, rel: usize) -> (u8, u8) {
+    let seat = &view.seats[rel];
+    let is_owner = view.turn_owner as usize == rel;
+    if is_owner && view.phase == Phase::GameOver {
+        // The owner won, so holds at least what was missing.
+        let short = WINNING_VPS.saturating_sub(seat.public_vps);
+        return (short.min(seat.dev_count), seat.dev_count);
+    }
+    let off_turn = if !is_owner && view.longest_road_holder as usize == rel {
+        2
+    } else {
+        0
+    };
+    let most = (WINNING_VPS - 1 + off_turn).saturating_sub(seat.public_vps);
+    (0, most.min(seat.dev_count))
+}
+
 /// Cards still to place once every minimum is dealt: per hand, per resource,
 /// and the room in each cell. `None` if the bounds contradict the totals.
 fn residual(
     low: &Matrix,
     high: &Matrix,
-    size: &[u8; N_OPP],
+    size: &[u8; N_OPPONENTS],
     supply: &[u8; N_RESOURCES],
-) -> Option<([u8; N_OPP], [u8; N_RESOURCES], Matrix)> {
+) -> Option<([u8; N_OPPONENTS], [u8; N_RESOURCES], Matrix)> {
     let mut need = *size;
     let mut left = *supply;
-    let mut cap = [[0u8; N_RESOURCES]; N_OPP];
-    for i in 0..N_OPP {
+    let mut cap = [[0u8; N_RESOURCES]; N_OPPONENTS];
+    for i in 0..N_OPPONENTS {
         for r in 0..N_RESOURCES {
             cap[i][r] = high[i][r].checked_sub(low[i][r])?;
             need[i] = need[i].checked_sub(low[i][r])?;
@@ -185,16 +208,22 @@ fn residual(
 /// Whether the cards can still be dealt: the max-flow/min-cut condition for a
 /// three-by-five transportation problem with cell capacities, checked over all
 /// eight subsets of hands.
-fn feasible(need: &[u8; N_OPP], left: &[u8; N_RESOURCES], cap: &Matrix) -> bool {
+fn feasible(need: &[u8; N_OPPONENTS], left: &[u8; N_RESOURCES], cap: &Matrix) -> bool {
     let total_need: u32 = need.iter().map(|&n| n as u32).sum();
     let total_left: u32 = left.iter().map(|&n| n as u32).sum();
     total_need == total_left
-        && (1u32..1 << N_OPP).all(|set| {
+        && (1u32..1 << N_OPPONENTS).all(|set| {
             let inside = |i: &usize| set & (1 << i) != 0;
-            let want: u32 = (0..N_OPP).filter(inside).map(|i| need[i] as u32).sum();
+            let want: u32 = (0..N_OPPONENTS)
+                .filter(inside)
+                .map(|i| need[i] as u32)
+                .sum();
             let can: u32 = (0..N_RESOURCES)
                 .map(|r| {
-                    let room: u32 = (0..N_OPP).filter(inside).map(|i| cap[i][r] as u32).sum();
+                    let room: u32 = (0..N_OPPONENTS)
+                        .filter(inside)
+                        .map(|i| cap[i][r] as u32)
+                        .sum();
                     room.min(left[r] as u32)
                 })
                 .sum();

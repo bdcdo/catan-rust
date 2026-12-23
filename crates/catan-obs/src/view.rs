@@ -22,6 +22,13 @@ pub const fn absolute_seat(me: u8, rel: u8) -> u8 {
     (me + rel) % N_PLAYERS as u8
 }
 
+pub(crate) const N_OPPONENTS: usize = N_PLAYERS - 1;
+
+/// The absolute seats of `me`'s opponents, in egocentric order.
+pub(crate) fn opponents(me: u8) -> [usize; N_OPPONENTS] {
+    std::array::from_fn(|i| absolute_seat(me, i as u8 + 1) as usize)
+}
+
 /// What everybody can see about one seat.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct SeatView {

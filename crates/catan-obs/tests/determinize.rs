@@ -27,7 +27,7 @@ fn play_out(mut s: GameState, board: &Board, seed: u64) {
         );
         let k = policy.choose(&s, board, &legal, legal.count());
         rules::apply(&mut s, board, legal.select(k));
-        assert_valid(&s);
+        assert_valid(&s, board);
     }
     panic!("a sampled world did not finish");
 }
@@ -51,7 +51,7 @@ fn samples_agree_with_the_view_and_stay_within_the_beliefs() {
                     for belief in [*tracker, BeliefTracker::from_view(&view)] {
                         let s = belief.determinize(&view, &g.board, &mut random);
                         assert_eq!(ObserverView::of(&s, seat), view);
-                        assert_valid(&s);
+                        assert_valid(&s, &g.board);
                         for p in (0..4u8).filter(|&p| p != seat) {
                             let h = belief.hand(p);
                             for r in 0..N_RESOURCES {
@@ -160,4 +160,48 @@ fn development_cards_come_from_the_unseen_pool() {
     let share = knights as f32 / (3 * N) as f32;
     // 14 of 25 are knights; denying seat 1 the victory cards shifts it a little.
     assert!((0.45..0.65).contains(&share), "{share}");
+}
+
+/// Two opponents one point short of winning, and a third who took the longest
+/// road off-turn. The unseen pool has exactly the knights the first two need.
+#[test]
+fn nobody_is_dealt_a_win_they_would_have_claimed() {
+    let board = Board::standard();
+    let mut s = GameState::new(1, &board);
+    s.phase = Phase::Main;
+    s.turn = 8; // seat 0's turn, the observer
+    s.current = 0;
+    // Seat 1 holds 3 cards at no points; seats 2 and 3 are on 9 and 10 public.
+    for p in [2usize, 3] {
+        s.players[p].cities = 0b1111 << (10 * p);
+        s.players[p].settlements = 1 << p;
+    }
+    s.players[3].settlements = 0;
+    s.longest_road_holder = 3;
+    s.players[1].devs = [0, 3, 0, 0, 0];
+    s.players[2].devs = [3, 0, 0, 0, 0];
+    s.players[3].devs = [0, 1, 0, 0, 0];
+    s.players[0].devs_played = [11, 0, 2, 2, 2];
+    s.dev_deck = [0, 1, 0, 0, 0];
+    for p in 0..4 {
+        s.players[p].vps = s.recompute_vps(p);
+    }
+
+    let view = ObserverView::of(&s, 0);
+    assert_eq!(
+        (view.seats[2].public_vps, view.seats[3].public_vps),
+        (9, 10)
+    );
+    let t = BeliefTracker::from_view(&view);
+    let mut random = rng::seed_state(5);
+    let mut holder_had_one = 0u32;
+    for _ in 0..500 {
+        let w = t.determinize(&view, &board, &mut random);
+        // Seat 2 takes three knights, so seat 1, dealt first, may not.
+        assert_eq!(w.players[2].devs, [3, 0, 0, 0, 0]);
+        let vp = VICTORY_POINT as usize;
+        assert!(w.players[3].devs[vp] <= 1);
+        holder_had_one += u32::from(w.players[3].devs[vp]);
+    }
+    assert!(holder_had_one > 0, "the road holder's allowance is unused");
 }

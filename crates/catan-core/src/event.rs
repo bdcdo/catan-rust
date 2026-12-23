@@ -18,7 +18,7 @@
 
 use crate::action::*;
 use crate::board::Board;
-use crate::cards::{N_DEV_KINDS, N_RESOURCES};
+use crate::cards::*;
 use crate::rules;
 use crate::state::{GameState, N_PLAYERS, Phase};
 
@@ -118,83 +118,16 @@ impl Event {
     }
 }
 
-/// Where [`apply_observed`] sends events. Implemented for [`EventBuf`] and for
-/// any `FnMut(Event)`.
-pub trait EventSink {
-    fn emit(&mut self, event: Event);
-}
-
-impl<F: FnMut(Event)> EventSink for F {
-    #[inline]
-    fn emit(&mut self, event: Event) {
-        self(event)
-    }
-}
-
-/// The most events one action can produce is five (a roll that pays all four
-/// seats); the rest is headroom.
-pub const EVENT_BUF_CAP: usize = 8;
-
-/// A fixed-capacity, heap-free sink for the events of **one** action. Call
-/// [`clear`](EventBuf::clear) before reusing it.
-#[derive(Clone, Copy, Debug)]
-pub struct EventBuf {
-    events: [Event; EVENT_BUF_CAP],
-    len: u8,
-}
-
-impl EventBuf {
-    pub const fn new() -> EventBuf {
-        EventBuf {
-            events: [Event::TurnEnded { seat: 0 }; EVENT_BUF_CAP],
-            len: 0,
-        }
-    }
-
-    #[inline]
-    pub fn clear(&mut self) {
-        self.len = 0;
-    }
-
-    #[inline]
-    pub fn as_slice(&self) -> &[Event] {
-        &self.events[..self.len as usize]
-    }
-}
-
-impl Default for EventBuf {
-    fn default() -> Self {
-        EventBuf::new()
-    }
-}
-
-impl EventSink for EventBuf {
-    #[inline]
-    fn emit(&mut self, event: Event) {
-        self.events[self.len as usize] = event;
-        self.len += 1;
-    }
-}
-
 /// [`rules::apply`], reporting what happened to `sink`. The resulting state is
 /// identical to what `apply` alone would have produced.
 ///
+/// One action produces at most five events: a roll that pays all four seats.
+///
 /// [`rules::apply`]: crate::rules::apply
-pub fn apply_observed<S: EventSink + ?Sized>(
-    s: &mut GameState,
-    board: &Board,
-    a: Action,
-    sink: &mut S,
-) {
+pub fn apply_observed(s: &mut GameState, board: &Board, a: Action, sink: &mut impl FnMut(Event)) {
     let before = *s;
     let seat = before.current;
     let p = seat as usize;
-    // The dice are never stored. Read them off a copy of the generator, which
-    // `apply` is about to advance identically.
-    let roll = (a.kind() == K_ROLL).then(|| {
-        let mut probe = before;
-        probe.roll_dice()
-    });
 
     rules::apply(s, board, a);
 
@@ -210,18 +143,18 @@ pub fn apply_observed<S: EventSink + ?Sized>(
 
     match a.kind() {
         K_BUILD_SETTLEMENT => {
-            sink.emit(built(Piece::Settlement, before.phase == Phase::Main));
+            sink(built(Piece::Settlement, before.phase == Phase::Main));
             let cards = gained(s, p);
             if cards != [0; N_RESOURCES] {
-                sink.emit(Event::Produced { seat, cards });
+                sink(Event::Produced { seat, cards });
             }
         }
-        K_BUILD_CITY => sink.emit(built(Piece::City, true)),
-        K_BUILD_ROAD => sink.emit(built(Piece::Road, before.phase == Phase::Main)),
-        K_MOVE_ROBBER => sink.emit(Event::RobberMoved { seat, hex: a.arg() }),
+        K_BUILD_CITY => sink(built(Piece::City, true)),
+        K_BUILD_ROAD => sink(built(Piece::Road, before.phase == Phase::Main)),
+        K_MOVE_ROBBER => sink(Event::RobberMoved { seat, hex: a.arg() }),
         K_MARITIME_TRADE => {
             let (rate, give, get) = a.trade_triple();
-            sink.emit(Event::MaritimeTraded {
+            sink(Event::MaritimeTraded {
                 seat,
                 rate,
                 give,
@@ -229,13 +162,17 @@ pub fn apply_observed<S: EventSink + ?Sized>(
             });
         }
         K_ROLL => {
-            if let Some(roll) = roll {
-                sink.emit(Event::DiceRolled { seat, roll });
-            }
+            // The dice are never stored. Read them off a copy of the generator
+            // as it stood before `apply` advanced it.
+            let mut probe = before;
+            sink(Event::DiceRolled {
+                seat,
+                roll: probe.roll_dice(),
+            });
             for q in 0..N_PLAYERS {
                 let cards = gained(s, q);
                 if cards != [0; N_RESOURCES] {
-                    sink.emit(Event::Produced {
+                    sink(Event::Produced {
                         seat: q as u8,
                         cards,
                     });
@@ -244,22 +181,25 @@ pub fn apply_observed<S: EventSink + ?Sized>(
         }
         K_BUY_DEV => {
             let kind = (0..N_DEV_KINDS).find(|&k| s.players[p].devs[k] > before.players[p].devs[k]);
-            sink.emit(Event::DevBought {
+            sink(Event::DevBought {
                 seat,
                 kind: kind.map(|k| k as u8),
             });
         }
-        K_PLAY_KNIGHT | K_PLAY_ROAD_BUILDING | K_PLAY_YEAR_OF_PLENTY | K_PLAY_MONOPOLY => {
-            let played = (0..N_DEV_KINDS)
-                .find(|&k| s.players[p].devs_played[k] > before.players[p].devs_played[k]);
-            if let Some(k) = played {
-                sink.emit(Event::DevPlayed {
-                    seat,
-                    kind: k as u8,
-                });
-            }
-        }
-        K_DISCARD => sink.emit(Event::Discarded {
+        K_PLAY_KNIGHT => sink(Event::DevPlayed { seat, kind: KNIGHT }),
+        K_PLAY_ROAD_BUILDING => sink(Event::DevPlayed {
+            seat,
+            kind: ROAD_BUILDING,
+        }),
+        K_PLAY_YEAR_OF_PLENTY => sink(Event::DevPlayed {
+            seat,
+            kind: YEAR_OF_PLENTY,
+        }),
+        K_PLAY_MONOPOLY => sink(Event::DevPlayed {
+            seat,
+            kind: MONOPOLY,
+        }),
+        K_DISCARD => sink(Event::Discarded {
             seat,
             resource: a.arg(),
         }),
@@ -273,18 +213,18 @@ pub fn apply_observed<S: EventSink + ?Sized>(
                         before.players[q].hand[resource as usize]
                     }
                 });
-                sink.emit(Event::Monopolized {
+                sink(Event::Monopolized {
                     seat,
                     resource,
                     taken,
                 });
             } else {
-                sink.emit(Event::TookResource { seat, resource });
+                sink(Event::TookResource { seat, resource });
             }
         }
         K_STEAL_FROM => {
             let stolen = gained(s, p).iter().position(|&n| n > 0);
-            sink.emit(Event::Stole {
+            sink(Event::Stole {
                 thief: seat,
                 victim: a.arg(),
                 resource: stolen.map(|r| r as u8),
@@ -294,7 +234,7 @@ pub fn apply_observed<S: EventSink + ?Sized>(
     }
 
     if s.turn != before.turn {
-        sink.emit(Event::TurnEnded {
+        sink(Event::TurnEnded {
             seat: before.owner(),
         });
     }

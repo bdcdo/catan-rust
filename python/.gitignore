@@ -1,0 +1,6 @@
+runs/
+*.ctnn
+*.pt
+*.npz
+*.egg-info/
+.pytest_cache/
