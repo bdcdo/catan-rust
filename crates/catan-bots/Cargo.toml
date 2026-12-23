@@ -1,0 +1,26 @@
+[package]
+name = "catan-bots"
+description = "Evaluators, baseline bots and search over catan-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+catan-core.workspace = true
+
+[dev-dependencies]
+criterion = { version = "0.7", default-features = false, features = [
+    "cargo_bench_support",
+] }
+
+[[bin]]
+name = "ladder"
+bench = false
+
+[[bench]]
+name = "decide"
+harness = false

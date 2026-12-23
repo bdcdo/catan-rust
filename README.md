@@ -150,6 +150,7 @@ games/s, the representation is wrong and no additional feature fixes it.
 ```
 crates/catan-core   the engine: tables, state, rules, generation, playout
 crates/catan-cli    driver binary: playout, dump, size  (perf and flamegraph need a real binary)
+crates/catan-bots   evaluator, search and the baseline ladder (docs/M4-bots.md)
 docs/               design decisions that outlive the code that implements them
 ```
 

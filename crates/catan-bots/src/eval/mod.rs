@@ -1,0 +1,95 @@
+//! System 1: judging a position without looking ahead.
+//!
+//! An [`Evaluator`] is what a policy/value network would implement. Search code
+//! is generic over it, so swapping the heuristic for a network changes no
+//! search.
+
+mod features;
+mod priors;
+mod value;
+
+pub use features::{Features, extract};
+pub use value::{ValueWeights, score};
+
+use catan_core::{Board, LegalActions, N_PLAYERS};
+
+use crate::view::PlayerView;
+
+/// What an evaluator says about a position.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Evaluation {
+    /// One weight per legal action, in `LegalActions` order, summing to one.
+    pub priors: Vec<f32>,
+    /// Each seat's probability of winning. All four, summing to one: this is a
+    /// four-player game and no seat's value is the negation of another's.
+    pub value: [f32; N_PLAYERS],
+}
+
+pub trait Evaluator {
+    /// Priors over `la`, the actions of `view.current()`, and the value vector,
+    /// both from what `view.seat()` knows. Priors are only meaningful when the
+    /// two are the same seat.
+    fn evaluate(&mut self, view: &PlayerView<'_>, board: &Board, la: &LegalActions) -> Evaluation;
+
+    /// The value vector alone, for leaves.
+    fn value(&mut self, view: &PlayerView<'_>, board: &Board) -> [f32; N_PLAYERS] {
+        self.evaluate(view, board, &LegalActions::EMPTY).value
+    }
+}
+
+/// One number for `view.seat()`, for the searches that rank positions by a
+/// scalar. [`ValueWeights`] scores on Catanatron's own scale, which a
+/// probability cannot hold; any [`Evaluator`] scores by its value head.
+pub trait Score {
+    fn score(&mut self, view: &PlayerView<'_>, board: &Board) -> f64;
+}
+
+impl Score for ValueWeights {
+    fn score(&mut self, view: &PlayerView<'_>, board: &Board) -> f64 {
+        value::score(&extract(view, board, view.seat() as usize), self)
+    }
+}
+
+impl<E: Evaluator> Score for E {
+    fn score(&mut self, view: &PlayerView<'_>, board: &Board) -> f64 {
+        f64::from(self.value(view, board)[view.seat() as usize])
+    }
+}
+
+/// The hand-written evaluator: the value function's features for the value head
+/// and a few rules of thumb for the priors.
+#[derive(Clone, Copy, Debug)]
+pub struct HeuristicEvaluator {
+    /// Weights in log-odds units: the value vector is a softmax over the seats'
+    /// scores, so a difference of 1.0 means `e` times the odds.
+    pub weights: ValueWeights,
+}
+
+impl Default for HeuristicEvaluator {
+    fn default() -> Self {
+        HeuristicEvaluator {
+            weights: ValueWeights::WIN_PROB,
+        }
+    }
+}
+
+impl Evaluator for HeuristicEvaluator {
+    fn evaluate(&mut self, view: &PlayerView<'_>, board: &Board, la: &LegalActions) -> Evaluation {
+        Evaluation {
+            priors: priors::priors(view, board, la),
+            value: self.value(view, board),
+        }
+    }
+
+    fn value(&mut self, view: &PlayerView<'_>, board: &Board) -> [f32; N_PLAYERS] {
+        if let Some(w) = view.winner() {
+            return std::array::from_fn(|p| if p == w as usize { 1.0 } else { 0.0 });
+        }
+        let z: [f64; N_PLAYERS] =
+            std::array::from_fn(|p| score(&extract(view, board, p), &self.weights));
+        let top = z.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let exp = z.map(|x| (x - top).exp());
+        let sum: f64 = exp.iter().sum();
+        exp.map(|x| (x / sum) as f32)
+    }
+}

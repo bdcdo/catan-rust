@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/catan-core", "crates/catan-cli"]
+members = ["crates/catan-core", "crates/catan-cli", "crates/catan-bots"]
 
 [workspace.package]
 version = "0.1.0"
