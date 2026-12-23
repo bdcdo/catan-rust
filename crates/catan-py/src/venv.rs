@@ -257,7 +257,7 @@ impl VecEnv {
         assert_eq!(obs.len(), self.envs.len() * FLAT_DIM);
         assert_eq!(mask.len(), self.envs.len() * ACTION_SPACE);
         let Self { config, envs, pool } = self;
-        let run = || {
+        let mut run = || {
             envs.par_iter_mut()
                 .zip(obs.par_chunks_mut(FLAT_DIM))
                 .zip(mask.par_chunks_mut(ACTION_SPACE))
@@ -265,7 +265,7 @@ impl VecEnv {
                 .for_each(|(i, ((env, obs), mask))| f(config, i, env, obs, mask));
         };
         match pool {
-            Some(pool) => pool.install(run),
+            Some(pool) => pool.install(&mut run),
             None => run(),
         }
     }

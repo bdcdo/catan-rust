@@ -15,7 +15,7 @@ bench = false
 [dependencies]
 catan-core.workspace = true
 catan-nn.workspace = true
-catan-obs = { path = "../catan-obs" }
+catan-obs.workspace = true
 numpy = "0.30"
 pyo3 = "0.30"
 rayon = "1.12"

@@ -8,7 +8,7 @@ use catan_core::sim::MAX_ACTIONS;
 use catan_nn::{Observation, Output, Scratch};
 use catan_obs::{F_E, F_G, F_H, F_V, OBS_SCHEMA};
 use numpy::{
-    Element, PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
+    Element, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
     PyUntypedArrayMethods,
 };
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
