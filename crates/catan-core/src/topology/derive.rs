@@ -74,7 +74,7 @@ pub struct Tables {
     pub vertex_coords: [(i32, i32); N_INTERSECTIONS],
 }
 
-const fn vertex_id(uniq: &[(i32, i32); N_INTERSECTIONS], p: (i32, i32)) -> u8 {
+pub(super) const fn vertex_id(uniq: &[(i32, i32); N_INTERSECTIONS], p: (i32, i32)) -> u8 {
     let mut j = 0;
     while j < N_INTERSECTIONS {
         if uniq[j].0 == p.0 && uniq[j].1 == p.1 {
@@ -85,7 +85,7 @@ const fn vertex_id(uniq: &[(i32, i32); N_INTERSECTIONS], p: (i32, i32)) -> u8 {
     panic!("corner coordinate is not one of the 54 intersections");
 }
 
-const fn edge_id(ends: &[(u8, u8); N_EDGES], a: u8, b: u8) -> u8 {
+pub(super) const fn edge_id(ends: &[(u8, u8); N_EDGES], a: u8, b: u8) -> u8 {
     let (a, b) = if a < b { (a, b) } else { (b, a) };
     let mut j = 0;
     while j < N_EDGES {
