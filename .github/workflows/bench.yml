@@ -42,14 +42,12 @@ jobs:
   criterion:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Write access only where it can actually be granted. On a pull request from a
-    # fork `GITHUB_TOKEN` is read-only whatever this block asks for, so the
-    # comment-on-alert step failed the job for a reason that had nothing to do
-    # with the benchmark. Push events to the default branch are the only ones that
-    # store a baseline or comment.
+    # `permissions` takes literals only: an expression here makes the whole file
+    # invalid and neither job runs. A fork's `GITHUB_TOKEN` is read-only whatever
+    # this asks for, which `comment-on-alert` below allows for.
     permissions:
-      contents: ${{ github.event_name == 'push' && 'write' || 'read' }}
-      pull-requests: ${{ github.event_name == 'push' && 'write' || 'read' }}
+      contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.94.1
@@ -66,5 +64,6 @@ jobs:
           # History lives on gh-pages; the branch is created on first run.
           auto-push: ${{ github.event_name == 'push' }}
           alert-threshold: "130%"
-          comment-on-alert: true
+          # Commenting with a read-only token fails the job.
+          comment-on-alert: ${{ github.event.pull_request.head.repo.fork != true }}
           fail-on-alert: ${{ github.event_name == 'push' }}
