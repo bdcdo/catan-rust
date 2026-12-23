@@ -51,6 +51,41 @@ pub struct Stats {
 }
 
 impl Stats {
+    /// Add another batch into this one. Every field is a sum, so the order in
+    /// which parallel batches are merged cannot change the result.
+    pub fn merge(&mut self, other: &Stats) {
+        // Destructured so that a new field is a compile error here rather than a
+        // total that silently stays at one thread's share.
+        let Stats {
+            games,
+            decisions,
+            actions,
+            turns,
+            stalemates,
+            winners,
+            vp_hist,
+            phase_decisions,
+            phase_actions,
+        } = other;
+        self.games += games;
+        self.decisions += decisions;
+        self.actions += actions;
+        self.turns += turns;
+        self.stalemates += stalemates;
+        for (a, b) in self.winners.iter_mut().zip(winners) {
+            *a += b;
+        }
+        for (a, b) in self.vp_hist.iter_mut().flatten().zip(vp_hist.iter().flatten()) {
+            *a += b;
+        }
+        for (a, b) in self.phase_decisions.iter_mut().zip(phase_decisions) {
+            *a += b;
+        }
+        for (a, b) in self.phase_actions.iter_mut().zip(phase_actions) {
+            *a += b;
+        }
+    }
+
     pub fn decisions_per_game(&self) -> f64 {
         if self.games == 0 {
             0.0
@@ -240,6 +275,24 @@ pub fn play_many<P: Policies, F: FnMut(u64) -> P>(
 mod tests {
     use super::*;
     use crate::policy::RandomPolicy;
+
+    #[test]
+    fn merged_halves_equal_the_whole_batch() {
+        let board = Board::standard();
+        let mut merged = play_many(1, 5, &board, RandomPolicy::seats);
+        merged.merge(&play_many(6, 7, &board, RandomPolicy::seats));
+        assert_eq!(merged, play_many(1, 12, &board, RandomPolicy::seats));
+    }
+
+    #[test]
+    fn a_mixed_table_asks_each_seat_its_own_policy() {
+        let board = Board::standard();
+        let mixed = play_many(3, 4, &board, |seed| {
+            let [a, b, c, d] = RandomPolicy::seats(seed);
+            (a, b, c, d)
+        });
+        assert_eq!(mixed, play_many(3, 4, &board, RandomPolicy::seats));
+    }
 
     #[test]
     fn random_games_finish() {
