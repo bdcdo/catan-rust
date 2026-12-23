@@ -76,6 +76,18 @@ fn games_are_written_one_per_line() {
 }
 
 #[test]
+fn compare_seats_four_players_in_every_order() {
+    let mut args = vec!["compare", "--boards", "4", "--seed", "5"];
+    for player in ["random", "weighted", "random", "weighted"] {
+        args.extend(["--player", player]);
+    }
+    let (out, text) = arena(&args);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("4 boards x 24 seatings = 96 games"), "{text}");
+    assert!(text.contains("D  weighted"), "{text}");
+}
+
+#[test]
 fn mistyped_options_are_refused() {
     for args in [
         &["duel", "--candidat", "random"][..],
@@ -85,6 +97,7 @@ fn mistyped_options_are_refused() {
         &["sprt", "--candidate", "random", "--elo1", "-5"],
         &["sprt", "--candidate", "random", "--boards", "many"],
         &["nonsense"],
+        &["compare", "--player", "random", "--player", "random"],
     ] {
         let (out, _) = arena(args);
         assert_eq!(out.status.code(), Some(64), "{args:?}");

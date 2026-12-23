@@ -2,6 +2,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use catan_arena::compare;
 use catan_arena::duel::{self, Config, Run, Summary};
 use catan_arena::game::GameOptions;
 use catan_arena::osp::{self, AgentSession};
@@ -13,6 +14,7 @@ const USAGE: &str = "usage: catan-arena <command> [options]
 commands:
   duel    play a fixed number of boards and report
   sprt    play until the sequential test decides
+  compare four different players, every board in all 24 seating orders
   agent   play as an Open Seat Agent on stdin/stdout
 
 duel and sprt:
@@ -24,6 +26,9 @@ duel and sprt:
   --turn-limit N      player turns before a draw          (default 1000)
   --decide-ms N       time per decision of an osp: agent  (default 10000)
   --out FILE          one JSON line per game
+compare:
+  --player AGENT      given four times; the first is the reference
+  --seed, --boards (default 50), --threads, --turn-limit, --decide-ms, --out
 sprt:
   --elo0 X --elo1 X   hypotheses                          (default 0 and 30)
   --alpha X --beta X  error rates                         (default 0.05)
@@ -43,6 +48,7 @@ fn main() -> ExitCode {
     let result = match command.as_str() {
         "duel" => cmd_match(rest, false),
         "sprt" => cmd_match(rest, true),
+        "compare" => cmd_compare(rest),
         "agent" => cmd_agent(rest),
         "help" | "--help" | "-h" => {
             println!("{USAGE}");
@@ -68,7 +74,7 @@ impl Flags {
             if !known.contains(&name.as_str()) {
                 return Err(format!("unknown option {name:?}\n\n{USAGE}"));
             }
-            if out.iter().any(|f| f.0 == *name) {
+            if name != "--player" && out.iter().any(|f| f.0 == *name) {
                 return Err(format!("{name} given twice"));
             }
             let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
@@ -79,6 +85,11 @@ impl Flags {
 
     fn get(&self, name: &str) -> Option<&str> {
         self.0.iter().find(|f| f.0 == name).map(|f| f.1.as_str())
+    }
+
+    fn all(&self, name: &str) -> impl Iterator<Item = &str> {
+        let matching = self.0.iter().filter(move |f| f.0 == name);
+        matching.map(|f| f.1.as_str())
     }
 
     fn number<T: std::str::FromStr>(&self, name: &str, default: T) -> Result<T, String> {
@@ -106,29 +117,16 @@ fn cmd_match(args: &[String], sequential: bool) -> Result<ExitCode, String> {
     let flags = Flags::parse(args, &known)?;
     let candidate = AgentSpec::parse(flags.get("--candidate").ok_or("--candidate is required")?)?;
     let baseline = AgentSpec::parse(flags.get("--baseline").unwrap_or("random"))?;
-    let external = [&candidate, &baseline]
-        .iter()
-        .any(|a| matches!(a, AgentSpec::Osp(_)));
-    // Agents sharing cores distort each other's time budgets.
-    let cores = if external {
-        1
-    } else {
-        std::thread::available_parallelism().map_or(1, |n| n.get())
-    };
+    let boards = if sequential { 20_000 } else { 250 };
+    let settings = settings(&flags, &[&candidate, &baseline], boards)?;
     let config = Config {
         candidate,
         baseline,
-        seed: flags.number("--seed", 1)?,
-        boards: flags.number("--boards", if sequential { 20_000 } else { 250 })?,
-        threads: flags.number("--threads", cores)?,
-        game: GameOptions {
-            turn_limit: flags.number("--turn-limit", GameOptions::default().turn_limit)?,
-            decide: Duration::from_millis(flags.number("--decide-ms", 10_000)?),
-        },
+        seed: settings.seed,
+        boards: settings.boards,
+        threads: settings.threads,
+        game: settings.game,
     };
-    if config.boards == 0 || config.boards > 10_000_000 || config.threads == 0 {
-        return Err("--boards must be 1 to 10000000 and --threads at least 1".into());
-    }
     let sprt = if sequential {
         let d = Sprt::default();
         let sprt = Sprt {
@@ -142,13 +140,7 @@ fn cmd_match(args: &[String], sequential: bool) -> Result<ExitCode, String> {
     } else {
         None
     };
-    // Open the file before playing, not after hours of it.
-    let mut out = match flags.get("--out") {
-        Some(path) => Some(std::io::BufWriter::new(
-            std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?,
-        )),
-        None => None,
-    };
+    let mut out = open_out(&flags)?;
 
     let mut last = std::time::Instant::now();
     let run = duel::run(&config, sprt, |played, tally| {
@@ -162,20 +154,146 @@ fn cmd_match(args: &[String], sequential: bool) -> Result<ExitCode, String> {
         }
     })?;
 
-    if let Some(out) = out.as_mut() {
-        for board in &run.boards {
-            for line in duel::game_lines(&config, board) {
-                writeln!(out, "{line}").map_err(|e| format!("--out: {e}"))?;
-            }
-        }
-        out.flush().map_err(|e| format!("--out: {e}"))?;
-    }
+    let lines = run.boards.iter();
+    write_out(&mut out, lines.flat_map(|b| duel::game_lines(&config, b)))?;
     report(&config, &run, sprt)?;
     Ok(match run.verdict {
         None | Some(Verdict::AcceptH1) => ExitCode::SUCCESS,
         Some(Verdict::AcceptH0) => ExitCode::from(1),
         Some(Verdict::Continue) => ExitCode::from(2),
     })
+}
+
+/// What every kind of run takes.
+struct Settings {
+    seed: u64,
+    boards: u64,
+    threads: usize,
+    game: GameOptions,
+}
+
+fn settings(flags: &Flags, agents: &[&AgentSpec], boards: u64) -> Result<Settings, String> {
+    // Agents sharing cores distort each other's time budgets.
+    let cores = if agents.iter().any(|a| matches!(a, AgentSpec::Osp(_))) {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get())
+    };
+    let settings = Settings {
+        seed: flags.number("--seed", 1)?,
+        boards: flags.number("--boards", boards)?,
+        threads: flags.number("--threads", cores)?,
+        game: GameOptions {
+            turn_limit: flags.number("--turn-limit", GameOptions::default().turn_limit)?,
+            decide: Duration::from_millis(flags.number("--decide-ms", 10_000)?),
+        },
+    };
+    if settings.boards == 0 || settings.boards > 10_000_000 || settings.threads == 0 {
+        return Err("--boards must be 1 to 10000000 and --threads at least 1".into());
+    }
+    Ok(settings)
+}
+
+type Out = Option<std::io::BufWriter<std::fs::File>>;
+
+/// Open the file before playing, not after hours of it.
+fn open_out(flags: &Flags) -> Result<Out, String> {
+    match flags.get("--out") {
+        Some(path) => {
+            let file = std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
+            Ok(Some(std::io::BufWriter::new(file)))
+        }
+        None => Ok(None),
+    }
+}
+
+fn write_out(out: &mut Out, lines: impl Iterator<Item = serde_json::Value>) -> Result<(), String> {
+    if let Some(out) = out.as_mut() {
+        for line in lines {
+            writeln!(out, "{line}").map_err(|e| format!("--out: {e}"))?;
+        }
+        out.flush().map_err(|e| format!("--out: {e}"))?;
+    }
+    Ok(())
+}
+
+fn cmd_compare(args: &[String]) -> Result<ExitCode, String> {
+    let known = [
+        "--player",
+        "--seed",
+        "--boards",
+        "--threads",
+        "--turn-limit",
+        "--decide-ms",
+        "--out",
+    ];
+    let flags = Flags::parse(args, &known)?;
+    let players: Vec<AgentSpec> = flags
+        .all("--player")
+        .map(AgentSpec::parse)
+        .collect::<Result<_, _>>()?;
+    let players: [AgentSpec; 4] = players
+        .try_into()
+        .map_err(|_| "compare takes --player four times")?;
+    let settings = settings(&flags, &players.each_ref(), 50)?;
+    let config = compare::Config {
+        players,
+        seed: settings.seed,
+        boards: settings.boards,
+        threads: settings.threads,
+        game: settings.game,
+    };
+    let mut out = open_out(&flags)?;
+
+    let mut last = std::time::Instant::now();
+    let boards = compare::run(&config, |played| {
+        if last.elapsed() >= Duration::from_secs(10) {
+            last = std::time::Instant::now();
+            eprintln!("{played} boards");
+        }
+    })?;
+    let lines = boards.iter();
+    write_out(
+        &mut out,
+        lines.flat_map(|b| compare::game_lines(&config, b)),
+    )?;
+
+    let s = compare::summarize(&boards, config.seed);
+    let percent = |x: f64| format!("{:.1}%", x * 100.0);
+    let points = |x: f64| format!("{:+.1}", x * 100.0);
+    println!(
+        "seed {}, {} boards x 24 seatings = {} games, {} cut at the turn limit",
+        config.seed, s.boards, s.games, s.truncated
+    );
+    println!("intervals are 95%, resampling boards; differences are against player A");
+    for ((name, player), label) in config.players.iter().zip(&s.players).zip("ABCD".chars()) {
+        println!("\n{label}  {}", name_of(name));
+        println!(
+            "   win rate   {}  [{}, {}]",
+            percent(player.win_rate),
+            percent(player.win_interval.low),
+            percent(player.win_interval.high)
+        );
+        if label != 'A' {
+            println!(
+                "   minus A    {}  [{}, {}] points",
+                points(player.versus_first),
+                points(player.versus_first_interval.low),
+                points(player.versus_first_interval.high)
+            );
+            println!(
+                "   rating     {:+.1}  [{:+.1}, {:+.1}]  (A = 0)",
+                player.rating, player.rating_interval.low, player.rating_interval.high
+            );
+        }
+        println!(
+            "   places     {}   mean VP {:.2}   forfeits {}",
+            player.placements.map(percent).join("  "),
+            player.mean_vp,
+            player.forfeits
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn name_of(agent: &AgentSpec) -> String {

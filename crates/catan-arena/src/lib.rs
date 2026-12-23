@@ -7,11 +7,13 @@
 //!   seat, against three copies of the baseline.
 //! - [`stats`]: Wilson intervals, and the board-level cluster bootstrap that is
 //!   the interval to quote.
+//! - [`compare`]: four different players, in all 24 seating orders.
 //! - [`sprt`]: a sequential test over board clusters, Fishtest style.
 //! - [`rating`]: Plackett-Luce over finishing orders.
 //! - [`osp`]: the Open Seat Protocol, as referee and as agent.
 
 pub mod board;
+pub mod compare;
 pub mod duel;
 pub mod game;
 pub mod osp;

@@ -57,7 +57,12 @@ pub fn cluster_bootstrap(
         })
         .collect();
     values.sort_by(f64::total_cmp);
-    let at = |q: f64| values[((values.len() - 1) as f64 * q).round() as usize];
+    percentile_interval(&values)
+}
+
+/// The central 95% of `sorted`, which is in ascending order and not empty.
+pub fn percentile_interval(sorted: &[f64]) -> Interval {
+    let at = |q: f64| sorted[((sorted.len() - 1) as f64 * q).round() as usize];
     Interval {
         low: at(0.025),
         high: at(0.975),

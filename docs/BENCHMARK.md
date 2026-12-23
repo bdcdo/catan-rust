@@ -58,6 +58,18 @@ For a result that will be ranked, the run seed is drawn **after** the entry is
 frozen, from the whole 64-bit range. An agent that knows the run seed can compute
 the dice.
 
+### Four different players
+
+`compare --player A --player B --player C --player D` plays every board in all 24
+seating orders on the same dice and development cards, so each player meets each
+seat, and each order of the others, equally often. It reports each player's win
+rate, its difference from A's with a paired interval, places, and a Plackett-Luce
+rating with A at 0. A failed seat loses the game and is placed last.
+
+It is for comparing agents with one another. A ranked result uses the duel above.
+Common dice reduce the noise but do not remove it: once two agents choose
+differently, the games part ways.
+
 ## What is reported
 
 | Quantity | Definition |
@@ -192,7 +204,13 @@ As agent it plays `standard` and `catanatron`, picking only from the moves the
 referee lists, and declines every trade offer. Not supported: `world` views,
 trading between players, a game clock.
 
-| Checked against | As referee | As agent |
+| Checked against | Arena referees its agent | Our agent under its referee |
 |---|---|---|
-| Catanatron `ecf9311` (its Open Seat adapters) | 120 games, no failures | 100 games, no failures |
-| Lanzenbrecher, JSettlers, StacSettlers | not yet run | not yet run |
+| Catanatron `ecf9311` | 120 games | 100 games |
+| Lanzenbrecher `30f8844` | 40 games open hand, 40 on its own view | 20 games |
+| JSettlers 2.6.10 | no such adapter | 40 games |
+| StacSettlers `8185c5e` | no such adapter | 20 games |
+
+No game had a failed seat. The adapters are the ones in Lanzenbrecher's
+`Bridges/`, run as separate programs, with trading between players off. This
+shows that the engines can play each other, not how strong any of them is.

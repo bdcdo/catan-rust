@@ -128,7 +128,6 @@ Recorded here so nobody adds them later without redesigning `LegalActions`:
 - **A scalar `step()` across the PyO3 boundary.** A Python↔Rust traversal costs
   hundreds of ns; at ~0.08 µs per action that destroys the entire gain. The
   boundary is thick or it is pointless.
-- **AlphaZero / neural networks.**
 
 ## Milestones
 

@@ -120,17 +120,17 @@ pub fn play_board<P: Policy>(
     })
 }
 
-/// Play boards `from..to` on `config.threads` threads, returned in order.
-fn play_range<P: Policy>(
-    config: &Config,
-    seats: &impl Seats<P>,
+/// Play boards `from..to` on `threads` threads, returned in order.
+pub(crate) fn play_range<T: Send>(
+    threads: usize,
     from: u64,
     to: u64,
-) -> Result<Vec<BoardResult>, String> {
+    play: &(impl Fn(u64) -> Result<T, String> + Sync),
+) -> Result<Vec<T>, String> {
     let next = AtomicUsize::new(0);
     let count = (to - from) as usize;
-    let mut results: Vec<(usize, Result<BoardResult, String>)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..config.threads.clamp(1, count.max(1)))
+    let mut results: Vec<(usize, Result<T, String>)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.clamp(1, count.max(1)))
             .map(|_| {
                 scope.spawn(|| {
                     let mut done = Vec::new();
@@ -139,7 +139,7 @@ fn play_range<P: Policy>(
                         if i >= count {
                             return done;
                         }
-                        done.push((i, play_board(config, seats, from + i as u64)));
+                        done.push((i, play(from + i as u64)));
                     }
                 })
             })
@@ -154,7 +154,7 @@ fn play_range<P: Policy>(
 }
 
 /// Failed games a run tolerates before it stops: a broken setup, not bad luck.
-fn max_failed(games: u64) -> u64 {
+pub(crate) fn max_failed(games: u64) -> u64 {
     (games / 100).max(3)
 }
 
@@ -204,7 +204,8 @@ pub fn run_with<P: Policy>(
     let mut failed = 0;
     while from < config.boards {
         let to = config.boards.min(from + batch);
-        for board in play_range(config, seats, from, to)? {
+        let play = |index| play_board(config, seats, index);
+        for board in play_range(config.threads, from, to, &play)? {
             failed += board
                 .games
                 .iter()
@@ -235,28 +236,37 @@ pub fn run_with<P: Policy>(
     Ok(run)
 }
 
-/// The order of one game: the winner, then the others by victory points.
-/// Player 0 is the candidate, player 1 the baseline.
-fn ranking(game: &GameRecord, candidate: usize) -> Option<Ranking> {
-    let winner = game.winner? as usize;
-    let player = |seat: usize| usize::from(seat != candidate);
+/// The winner, then the others by victory points; `player[seat]` names who sat
+/// where.
+pub(crate) fn finishing_order(
+    winner: u8,
+    vp: &[u8; N_PLAYERS],
+    player: &[usize; N_PLAYERS],
+) -> Option<Ranking> {
+    let winner = winner as usize;
     let mut rest: Vec<usize> = (0..N_PLAYERS).filter(|&s| s != winner).collect();
-    rest.sort_by_key(|&s| std::cmp::Reverse(game.vp[s]));
-    let mut groups = vec![vec![player(winner)]];
-    for tie in rest.chunk_by(|&a, &b| game.vp[a] == game.vp[b]) {
-        let mut group: Vec<usize> = tie.iter().map(|&s| player(s)).collect();
+    rest.sort_by_key(|&s| std::cmp::Reverse(vp[s]));
+    let mut groups = vec![vec![player[winner]]];
+    for tie in rest.chunk_by(|&a, &b| vp[a] == vp[b]) {
+        let mut group: Vec<usize> = tie.iter().map(|&s| player[s]).collect();
         group.sort_unstable();
         groups.push(group);
     }
     Some(groups)
 }
 
-/// The candidate's share of each place, ties splitting the places they cover.
-fn placements(ranking: &Ranking) -> [f64; N_PLAYERS] {
+/// The order of one duel game. Player 0 is the candidate, player 1 the baseline.
+fn ranking(game: &GameRecord, candidate: usize) -> Option<Ranking> {
+    let player = std::array::from_fn(|seat| usize::from(seat != candidate));
+    finishing_order(game.winner?, &game.vp, &player)
+}
+
+/// `player`'s share of each place, ties splitting the places they cover.
+pub(crate) fn placements(ranking: &Ranking, player: usize) -> [f64; N_PLAYERS] {
     let mut out = [0.0; N_PLAYERS];
     let mut place = 0;
     for group in ranking {
-        let mine = group.iter().filter(|&&p| p == 0).count();
+        let mine = group.iter().filter(|&&p| p == player).count();
         for slot in &mut out[place..place + group.len()] {
             *slot += mine as f64 / group.len() as f64;
         }
@@ -328,7 +338,7 @@ pub fn summarize(run: &Run, seed: u64) -> Option<Summary> {
             vp.1 += 1.0;
             if let Some(order) = ranking(game, seat) {
                 finished += 1;
-                for (total, share) in places.iter_mut().zip(placements(&order)) {
+                for (total, share) in places.iter_mut().zip(placements(&order, 0)) {
                     *total += share;
                 }
                 let at = patterns
@@ -535,6 +545,6 @@ mod tests {
         };
         let order = ranking(&game, 2).unwrap();
         assert_eq!(order, vec![vec![1], vec![0, 1], vec![1]]);
-        assert_eq!(placements(&order), [0.0, 0.5, 0.5, 0.0]);
+        assert_eq!(placements(&order, 0), [0.0, 0.5, 0.5, 0.0]);
     }
 }

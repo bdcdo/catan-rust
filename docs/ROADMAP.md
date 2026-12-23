@@ -35,15 +35,14 @@ python/catan_train        PyTorch training (#33)
 |---|---|---|
 | `catan-core` | exists | state, rules, generation, board |
 | `catan-cli` | exists | playout and inspection binary |
-| `catan-arena` | exists | paired-board duels, SPRT, ratings, Open Seat Protocol. Depends on `catan-core` only; will take bots from `catan-bots` |
+| `catan-arena` | exists | paired-board duels, four-player comparisons, SPRT, ratings, Open Seat Protocol. Depends on `catan-core` only; will take bots from `catan-bots` |
 | `catan-obs` | planned | `Event` / `apply_observed`, `BeliefTracker`, `determinize()`, `GraphObs` |
 | `catan-bots` | planned | `Evaluator` (4-player vector value), alpha-beta, turn search, SO-ISMCTS |
 | `catan-nn` | planned | inference for `MlpNet` and `BoardGNN` (`.ctnn`), no Python or GIL |
 | `catan-py` | planned | thick `simulate()` and batched zero-copy `VecEnv` |
 | `catanfish` | later, separate repository | agent and training experiments on top of the crates above |
 
-`README.md` still lists neural networks as a non-goal. That line predates this
-roadmap and needs updating; `catan-core` itself stays free of them.
+Neural networks live in `catan-nn` and above; `catan-core` stays free of them.
 
 ## Order of work
 
