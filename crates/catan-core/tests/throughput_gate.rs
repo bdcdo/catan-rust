@@ -34,9 +34,7 @@ fn m2_throughput_gate() {
     let board = Board::standard();
 
     // One untimed pass so the measurement is not paying for cold caches.
-    {
-        sim::play_many(SEED, 20, &board, RandomPolicy::seats);
-    }
+    sim::play_many(SEED, 20, &board, RandomPolicy::seats);
 
     let t0 = std::time::Instant::now();
     let stats = sim::play_many(SEED, GAMES, &board, RandomPolicy::seats);
@@ -64,16 +62,26 @@ fn m2_throughput_gate() {
     // without a single rule changing, so it is the wrong thing to hang a
     // rules-bug detector on.
     //
-    // The band was 300..3000 — a 10x window around a measured 966, loose enough
-    // that a substantial rules regression fits inside it and the guard never
-    // fires. 700..1300 is roughly +/-35%, which still absorbs the board and
-    // policy variance a shared runner sees while being a bound that could
-    // actually be crossed.
+    // The band is deliberately narrow, and the width is chosen against a
+    // specific adversary rather than by taste. A 10x window admits a substantial
+    // rules regression without complaint, which makes the check decorative; so
+    // does +/- 25%, because the largest rules change this engine has yet made --
+    // handing the discard back to the player -- moved actions/game by only
+    // +19.7% (960.7 -> 1180.5 at the reporting seed). A band that a full revert
+    // of that change fits inside is not a rules-bug detector.
+    //
+    // So: +/- 8% around the measured 1192 at this seed. The noise this has to
+    // absorb is seed variation over GAMES, not machine speed -- actions/game is
+    // deterministic in the seed and does not depend on the runner at all -- and
+    // over 400 games that is well inside a percent. Anything that moves this
+    // figure by 8% has moved a rule.
     let apg = stats.actions_per_game();
     assert!(
-        (700.0..1300.0).contains(&apg),
-        "actions/game is {apg:.0}, which points at a rules bug rather than a \
-         performance problem -- diagnose game length first"
+        (1100.0..1300.0).contains(&apg),
+        "actions/game is {apg:.0}, outside the band anchored at 1192. That \
+         points at a rules bug rather than a performance problem -- diagnose \
+         game length first. If the rules really did change, re-measure and \
+         re-anchor the band in the same commit"
     );
 
     assert!(

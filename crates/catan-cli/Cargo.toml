@@ -6,17 +6,5 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-# The commands live in the library half so that integration tests can call them;
-# `src/main.rs` is a shim. `bench = false` on both targets for the same reason
-# catan-core sets it on its lib: `cargo bench -- --output-format bencher` is a
-# criterion flag, and the libtest harness rejects it before criterion is reached.
-[lib]
-bench = false
-
-[[bin]]
-name = "catan-cli"
-path = "src/main.rs"
-bench = false
-
 [dependencies]
 catan-core.workspace = true

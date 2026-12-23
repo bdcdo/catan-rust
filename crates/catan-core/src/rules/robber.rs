@@ -1,38 +1,23 @@
 //! The seven: discarding, moving the robber, and stealing.
 
-use crate::cards::{HAND_LIMIT, N_RESOURCES};
+use crate::cards::HAND_LIMIT;
 use crate::state::{GameState, N_PLAYERS};
 use crate::topology::HEX_INTERSECTIONS;
 
-/// Which cards a player gives up when forced to discard.
+/// How many cards `p` gives up: half the hand, rounded down.
 ///
-/// Discarding `floor(n/2)` from a hand of up to twenty is a multiset choice with
-/// hundreds of options. It cannot be expressed in a fixed-width `LegalActions`
-/// and enumerating it would wreck the generate-never-filter invariant, so the
-/// engine picks — as Catanatron's own `DISCARD` action does, which carries no
-/// payload either.
+/// A snapshot, taken when `p` becomes the discarder and then counted down in
+/// `GameState::discard_owed`. It cannot be re-derived from the hand as cards
+/// leave: a hand of nine owes four, and after one card `floor(8 / 2)` is still
+/// four, so re-deriving would take five.
 ///
-/// The rule: repeatedly take from the largest stack, ties broken by the lowest
-/// resource index. Isolated here so it can be swapped to match Catanatron
-/// card-for-card at M3 without touching anything else.
-pub fn choose_discard(hand: &[u8; N_RESOURCES]) -> [u8; N_RESOURCES] {
-    let total: u32 = hand.iter().map(|&c| c as u32).sum();
-    let mut n = total / 2;
-    let mut left = *hand;
-    let mut out = [0u8; N_RESOURCES];
-    while n > 0 {
-        let mut best = 0usize;
-        for r in 1..N_RESOURCES {
-            if left[r] > left[best] {
-                best = r;
-            }
-        }
-        debug_assert!(left[best] > 0);
-        left[best] -= 1;
-        out[best] += 1;
-        n -= 1;
-    }
-    out
+/// **Which** cards go is not decided here. The rules give that choice to the
+/// player, so it is one action per card and the policy picks — an engine-side
+/// `choose_discard` used to make it, which left legal plays out of the set.
+#[inline]
+pub fn discard_count(s: &GameState, p: usize) -> u8 {
+    debug_assert!(owes_discard(s, p), "seat {p} owes no discard");
+    (s.players[p].hand_size() / 2) as u8
 }
 
 /// Whether `p` must discard.
@@ -53,7 +38,7 @@ pub fn next_discarder(s: &GameState) -> Option<u8> {
 /// owner.
 ///
 /// The scan has to start after `p`, not at the owner, because **a discard does
-/// not always drop a hand below the limit**. `choose_discard` takes
+/// not always drop a hand below the limit**. [`discard_count`] is
 /// `floor(n / 2)`, which is the rule, so a hand of fifteen keeps eight — still
 /// over the limit. An owner-anchored scan picks that player again and takes half
 /// of what is left a second time, leaving four where the rules leave eight.
@@ -121,30 +106,40 @@ mod tests {
     use crate::board::Board;
     use crate::cards::*;
 
-    #[test]
-    fn discard_takes_half_rounded_down() {
-        // Seven cards: safe.
-        assert_eq!(choose_discard(&[7, 0, 0, 0, 0]).iter().sum::<u8>(), 3);
-        // The engine only asks for a discard above the limit; the count itself
-        // is floor(n/2) regardless.
-        assert_eq!(choose_discard(&[8, 0, 0, 0, 0]), [4, 0, 0, 0, 0]);
-        assert_eq!(choose_discard(&[9, 0, 0, 0, 0]).iter().sum::<u8>(), 4);
-        assert_eq!(choose_discard(&[0; 5]), [0; 5]);
+    fn with_hand(hand: [u8; N_RESOURCES]) -> (Board, GameState) {
+        let b = Board::standard();
+        let mut s = GameState::new(1, &b);
+        s.players[0].hand = hand;
+        (b, s)
     }
 
     #[test]
-    fn discard_drains_the_largest_stacks_first() {
-        // 6 wood, 2 ore: discard 4, all from wood.
-        assert_eq!(choose_discard(&[6, 0, 0, 0, 2]), [4, 0, 0, 0, 0]);
-        // 4 and 4: alternate, ties to the lower index.
-        assert_eq!(choose_discard(&[4, 4, 0, 0, 0]), [2, 2, 0, 0, 0]);
-        // Never discards more of a resource than is held.
-        let hand = [1, 2, 3, 4, 5];
-        let out = choose_discard(&hand);
-        assert_eq!(out.iter().sum::<u8>(), 7);
-        for r in 0..N_RESOURCES {
-            assert!(out[r] <= hand[r], "discarded more {r} than held");
-        }
+    fn discard_count_is_half_the_hand_rounded_down() {
+        let (_b, s) = with_hand([8, 0, 0, 0, 0]);
+        assert_eq!(discard_count(&s, 0), 4);
+        let (_b, s) = with_hand([9, 0, 0, 0, 0]);
+        assert_eq!(discard_count(&s, 0), 4, "nine owes four, not five");
+        let (_b, s) = with_hand([1, 2, 3, 4, 5]);
+        assert_eq!(discard_count(&s, 0), 7);
+        // The maximum hand a player can hold and still be asked.
+        let (_b, s) = with_hand([19, 1, 0, 0, 0]);
+        assert_eq!(discard_count(&s, 0), 10);
+    }
+
+    #[test]
+    fn the_count_cannot_be_re_derived_from_the_hand_as_cards_leave() {
+        // The reason `discard_owed` exists at all. Nine cards owe four; after
+        // one card is gone the hand is eight, and re-deriving would say four
+        // again — five cards for a debt of four.
+        let (_b, mut s) = with_hand([9, 0, 0, 0, 0]);
+        let owed = discard_count(&s, 0);
+        s.players[0].hand[0] -= 1;
+        assert_eq!(owed, 4);
+        assert_eq!(
+            discard_count(&s, 0),
+            4,
+            "the naive re-derivation overshoots"
+        );
     }
 
     #[test]
@@ -189,8 +184,7 @@ mod tests {
         s.players[2].hand = [9, 0, 0, 0, 0];
         assert_eq!(next_discarder(&s), Some(0), "seat 0 opens the discard");
 
-        let kept = choose_discard(&s.players[0].hand);
-        assert_eq!(kept.iter().sum::<u8>(), 8);
+        assert_eq!(discard_count(&s, 0), 8);
         s.players[0].hand[0] -= 8;
         assert!(owes_discard(&s, 0), "eight cards is still over the limit");
 

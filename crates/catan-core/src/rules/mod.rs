@@ -109,7 +109,25 @@ fn generate_inner(s: &GameState) -> LegalActions {
         }
 
         Phase::Discard => {
-            la.flags |= 1 << flag::DISCARD;
+            // Which cards go is the player's choice, one card per action, so
+            // every resource still in hand is legal. The hand is its own cost
+            // gate; there is nothing else to ask.
+            //
+            // The debt gate is not redundant with the phase. `apply` decrements
+            // `discard_owed` and only leaves the phase at zero, so the two agree
+            // on every reachable state -- but `begin_seven` is public precisely
+            // so replay can build `Phase::Discard` from outside, and a state that
+            // arrives here with a debt of zero would otherwise be handed a legal
+            // discard and wrap the counter to 255 in release. Generating nothing
+            // instead turns that into `sim`'s "no legal action" assertion, which
+            // names the problem.
+            if s.discard_owed > 0 {
+                for r in 0..N_RESOURCES {
+                    if me.hand[r] != 0 {
+                        la.flags |= 1 << (flag::DISCARD_RESOURCE + r as u32);
+                    }
+                }
+            }
         }
 
         Phase::MoveRobber => {
@@ -203,37 +221,50 @@ fn dev_card_flags(s: &GameState) -> u32 {
     f
 }
 
-/// Maritime trades, always at the best rate the player's ports allow.
+/// Maritime trades, at **every** rate the player holds and can pay.
 ///
-/// Emitting only the best rate is what keeps this to twenty bits. A player is
-/// technically allowed to trade 4:1 while holding a 3:1 port, but that is
-/// strictly dominated. If Catanatron turns out to enumerate every affordable
-/// rate, M4 move-identity needs three variants per pair and `bank_trades`
-/// widens to a `u64` — a one-line change, since `LegalActions` is not part of
-/// `GameState`.
+/// Not only the best rate. Trading 4 wood for a brick while holding a 2:1 wood
+/// port looks dominated and is not: a trade moves the hand by `-(rate - 1)`, so
+/// the worse rate sheds more, and the hand limit is what pays for shedding. From
+/// nine cards the 2:1 leaves eight and owes four on the next seven; the 4:1
+/// leaves six and owes nothing. Emitting only the best rate left that move out
+/// of the legal set — `golden_positions::the_worse_rate_is_not_dominated`.
 #[inline]
-fn maritime_trades(s: &GameState, me: &crate::state::PlayerState) -> u32 {
-    // Cost gate first, like every other category: find the resources the player
-    // can actually give away before asking the bank anything. A player who
-    // cannot trade at all — every early-game hand — pays zero bank checks
-    // instead of five.
-    let mut givers = 0u32;
-    for give in 0..N_RESOURCES {
-        // The `!= 0` is not redundant with the rate test: it short-circuits the
-        // instrumented `trade_rate` call for an empty stack, which is most of
-        // them for most of the game.
-        if me.hand[give] != 0 && me.hand[give] >= me.trade_rate(give as u8) {
-            givers |= 1 << give;
+fn maritime_trades(s: &GameState, me: &crate::state::PlayerState) -> u128 {
+    // Cost gate first, like every other category: find what the player could
+    // actually hand over before asking the bank anything. A player who cannot
+    // trade at all — every early-game hand — pays zero bank checks instead of
+    // five.
+    //
+    // `payable[give]` is a mask over `rate_index`. Affordability is monotone in
+    // the index, since the rates descend, but *holding* is not: a 2:1 wood port
+    // with no generic port allows 2 and 4 and not 3.
+    let mut payable = [0u32; N_RESOURCES];
+    let mut any = 0u32;
+    for (give, slot) in payable.iter_mut().enumerate() {
+        // The `== 0` short-circuits the instrumented `trade_rates` call for an
+        // empty stack, which is most of them for most of the game.
+        if me.hand[give] == 0 {
+            continue;
         }
+        let held = me.trade_rates(give as u8);
+        let mut m = 0u32;
+        for i in 0..N_TRADE_RATES {
+            if held & (1 << i) != 0 && me.hand[give] >= rate_of_index(i as u8) {
+                m |= 1 << i;
+            }
+        }
+        *slot = m;
+        any |= m;
     }
-    if givers == 0 {
+    if any == 0 {
         return 0;
     }
 
     // Whether the bank can supply a resource does not depend on what is being
-    // given away, so it is scanned once rather than once per (give, get) pair.
-    // Checking it inside the inner loop cost 20 checks instead of 5, and the
-    // check-ratio assertion is what caught it.
+    // given away or at what rate, so it is scanned once rather than once per
+    // (rate, give, get) triple. Checking it inside the inner loop cost 20 checks
+    // instead of 5, and the check-ratio assertion is what caught it.
     let mut available = 0u32;
     for r in 0..N_RESOURCES {
         if bank_has(s, r) {
@@ -241,13 +272,19 @@ fn maritime_trades(s: &GameState, me: &crate::state::PlayerState) -> u32 {
         }
     }
 
-    let mut out = 0u32;
-    let mut rest = givers;
-    while rest != 0 {
-        let give = rest.trailing_zeros() as usize;
-        rest &= rest - 1;
+    let mut out = 0u128;
+    for (give, &rates) in payable.iter().enumerate() {
         // Trading a resource for itself is never legal.
-        out |= (available & !(1 << give)) << (give * N_RESOURCES);
+        let gets = (available & !(1 << give)) as u128;
+        if gets == 0 {
+            continue;
+        }
+        let mut rest = rates;
+        while rest != 0 {
+            let i = rest.trailing_zeros() as usize;
+            rest &= rest - 1;
+            out |= gets << (i * N_RESOURCES * N_RESOURCES + give * N_RESOURCES);
+        }
     }
     out
 }
@@ -363,24 +400,25 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
 
         Phase::Discard => {
             debug_assert_eq!(a.kind(), K_DISCARD);
-            let discarded = robber::choose_discard(&s.players[p].hand);
-            for ((held, stock), give) in s.players[p]
-                .hand
-                .iter_mut()
-                .zip(s.bank.iter_mut())
-                .zip(discarded)
-            {
-                *held -= give;
-                *stock += give;
-            }
-            // After `p`, not from the owner: `p` may still be over the limit
-            // having discarded exactly what the rules ask for, and asking again
-            // would take half of the remainder a second time.
-            match robber::next_discarder_after(s, p as u8) {
-                Some(q) => s.current = q,
-                None => {
-                    s.phase = Phase::MoveRobber;
-                    s.current = s.owner();
+            debug_assert!(s.discard_owed > 0, "discarded with nothing owed");
+            let r = a.arg() as usize;
+            debug_assert!(s.players[p].hand[r] > 0, "discarded a card not held");
+            s.players[p].hand[r] -= 1;
+            s.bank[r] += 1;
+            s.discard_owed -= 1;
+            if s.discard_owed == 0 {
+                // After `p`, not from the owner: `p` may still be over the limit
+                // having given up exactly what the rules ask for, and an
+                // owner-anchored scan would pick them again.
+                match robber::next_discarder_after(s, p as u8) {
+                    Some(q) => {
+                        s.current = q;
+                        s.discard_owed = robber::discard_count(s, q as usize);
+                    }
+                    None => {
+                        s.phase = Phase::MoveRobber;
+                        s.current = s.owner();
+                    }
                 }
             }
         }
@@ -418,8 +456,13 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
                 s.players[p].cities |= 1u64 << v;
             }
             K_MARITIME_TRADE => {
-                let (give, get) = a.trade_pair();
-                let rate = s.players[p].trade_rate(give);
+                // The rate comes from the action, not from the player: all of
+                // the rates they hold are legal, so the choice is theirs.
+                let (rate, give, get) = a.trade_triple();
+                debug_assert!(
+                    s.players[p].holds_rate(give, rate),
+                    "traded at {rate}:1, a rate this player does not hold"
+                );
                 s.players[p].hand[give as usize] -= rate;
                 s.bank[give as usize] += rate;
                 s.bank[get as usize] -= 1;
@@ -587,11 +630,36 @@ fn play_knight(s: &mut GameState, p: usize) {
     s.phase = Phase::MoveRobber;
 }
 
-fn begin_seven(s: &mut GameState) {
+/// Open the seven: hand the first over-full seat the discard, or go straight to
+/// the robber if nobody is over the limit.
+///
+/// Public because it is the only honest way to build a `Phase::Discard` state
+/// from outside — the phase carries `discard_owed`, and a fixture that sets the
+/// phase without it is a state the engine cannot reach. The replay harness at M3
+/// needs the same entry point, since it injects Catanatron's dice rather than
+/// rolling its own.
+///
+/// Being that entry point means stating what it is entitled to assume, or the
+/// unreachable state just moves: the dice are thrown, the turn is past setup, and
+/// control is with the turn owner. A seven opened out of `SetupSettlement` with
+/// `turn_flags` at zero is exactly as unreachable as a `Phase::Discard` whose
+/// `discard_owed` was written by hand.
+pub fn begin_seven(s: &mut GameState) {
+    debug_assert!(
+        s.turn_flags & flags::ROLLED != 0,
+        "the seven opens after the dice, not before"
+    );
+    debug_assert!(s.turn >= SETUP_TURNS, "no seven during setup");
+    debug_assert_eq!(
+        s.current,
+        s.owner(),
+        "the seven opens on the turn owner, before control passes to a discarder"
+    );
     match robber::next_discarder(s) {
         Some(q) => {
             s.phase = Phase::Discard;
             s.current = q;
+            s.discard_owed = robber::discard_count(s, q as usize);
         }
         None => {
             s.phase = Phase::MoveRobber;

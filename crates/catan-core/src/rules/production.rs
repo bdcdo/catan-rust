@@ -8,8 +8,7 @@ use crate::topology::HEX_INTERSECTIONS;
 /// Pay out for `roll`. One or two hexes on a standard board, so this is a loop
 /// of one or two iterations.
 pub fn distribute(s: &mut GameState, board: &Board, roll: u8) {
-    debug_assert!((2..=12).contains(&roll));
-    debug_assert!(roll != 7, "seven does not produce");
+    debug_assert!((2..=12).contains(&roll) && roll != 7);
 
     // Indexed `[resource][player]`, not the other way round, so the payout pass
     // reads four adjacent bytes per resource instead of striding across the

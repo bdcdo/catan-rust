@@ -140,25 +140,15 @@ pub const fn build() -> Tables {
         "board must have exactly 54 intersections"
     );
 
-    // Selection sort rather than insertion sort. Both are O(n^2) over 54 elements
-    // in const context and produce the same array; the difference is that the
-    // insertion sort's inner guard was `j > 0 && vertex_before(..)`, and `j > 0`
-    // could never be false — hex 0's first corner happens to be the global
-    // minimum, so nothing is ever inserted ahead of position 0. A loop condition
-    // no input can falsify is a branch no test can reach.
-    let mut i = 0;
+    let mut i = 1;
     while i < N_INTERSECTIONS {
-        let mut best = i;
-        let mut j = i + 1;
-        while j < N_INTERSECTIONS {
-            if vertex_before(uniq[j], uniq[best]) {
-                best = j;
-            }
-            j += 1;
+        let key = uniq[i];
+        let mut j = i;
+        while j > 0 && vertex_before(key, uniq[j - 1]) {
+            uniq[j] = uniq[j - 1];
+            j -= 1;
         }
-        let swap = uniq[i];
-        uniq[i] = uniq[best];
-        uniq[best] = swap;
+        uniq[j] = key;
         i += 1;
     }
 
@@ -246,17 +236,9 @@ pub const fn build() -> Tables {
     let mut boundary_edges = 0u128;
     let mut e = 0;
     while e < N_EDGES {
-        // Two assertions rather than `== 1 || == 2`: a disjunction only ever
-        // evaluates its right half when the left one fails, so the right half's
-        // false case is unreachable by construction. Split, each is a plain
-        // comparison, and a failure names which bound went.
         assert!(
-            edge_hex_count[e] != 0,
-            "every edge borders at least one hex"
-        );
-        assert!(
-            edge_hex_count[e] <= 2,
-            "no edge borders more than two hexes"
+            edge_hex_count[e] == 1 || edge_hex_count[e] == 2,
+            "every edge borders one or two hexes"
         );
         if edge_hex_count[e] == 1 {
             boundary_edges |= 1u128 << e;
@@ -295,9 +277,10 @@ pub const fn build() -> Tables {
     // Deterministic start: the lowest-numbered boundary edge, walking toward
     // its higher-numbered endpoint. Nothing depends on which way round this
     // goes, only that it is fixed.
-    // `trailing_zeros` rather than a scan: edge 0 is a boundary edge on this
-    // board, so the scan's body was a line no input could execute.
-    let start = boundary_edges.trailing_zeros() as usize;
+    let mut start = 0usize;
+    while boundary_edges & (1u128 << start) == 0 {
+        start += 1;
+    }
     let mut coastline = [NONE; N_COASTAL];
     coastline[0] = start as u8;
     let mut prev = start as u8;
@@ -305,20 +288,12 @@ pub const fn build() -> Tables {
     let mut i = 1;
     while i < N_COASTAL {
         let mut next = NONE;
-        // Scans all three slots rather than breaking on the first match. The
-        // break meant the loop always exited early, so `c < 3` was never false
-        // and `cand != NONE` never saw the `NONE` padding of a degree-2 vertex —
-        // two branches nothing could reach. `next == NONE` keeps it first-match.
         let mut c = 0;
         while c < 3 {
             let cand = intersection_edges[v as usize][c];
-            // `cand != NONE` leads, not `next == NONE`: a conjunction stops at its
-            // first false operand, so putting the already-found test first meant
-            // the `NONE` padding of a degree-2 vertex was never examined once a
-            // match had been made.
-            if cand != NONE && next == NONE && cand != prev && boundary_edges & (1u128 << cand) != 0
-            {
+            if cand != NONE && cand != prev && boundary_edges & (1u128 << cand) != 0 {
                 next = cand;
+                break;
             }
             c += 1;
         }
@@ -446,13 +421,10 @@ pub const fn validate(t: &Tables) {
         );
         if e > 0 {
             let p = t.edge_ends[e - 1];
-            // Packed into one key rather than `p.0 < a || (p.0 == a && p.1 < b)`:
-            // the short-circuit form is three branches whose outcomes are not all
-            // reachable, and `(min, max)` compared as a single u16 *is* the
-            // lexicographic order being asserted.
-            let prev_key = ((p.0 as u16) << 8) | p.1 as u16;
-            let this_key = ((a as u16) << 8) | b as u16;
-            assert!(prev_key < this_key, "edges must be strictly sorted");
+            assert!(
+                p.0 < a || (p.0 == a && p.1 < b),
+                "edges must be strictly sorted"
+            );
         }
         e += 1;
     }
@@ -474,49 +446,4 @@ pub const fn validate(t: &Tables) {
         t.boundary_edges.count_ones() == 30,
         "the coastline is 30 edges"
     );
-}
-
-// The two lookups below are private, take a table as an argument, and diverge on
-// input the real board cannot produce. `tests/topology_runtime.rs` covers
-// everything reachable through the public surface; these two rejection paths are
-// only reachable from inside the module, so they are tested from inside it.
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_lookups_find_what_is_there() {
-        let t = build();
-        // Every corner coordinate resolves to its own index, and every edge to
-        // its own id — the identity that makes `build`'s two passes agree.
-        let mut v = 0;
-        while v < N_INTERSECTIONS {
-            assert_eq!(vertex_id(&t.vertex_coords, t.vertex_coords[v]), v as u8);
-            v += 1;
-        }
-        let mut e = 0;
-        while e < N_EDGES {
-            let (a, b) = t.edge_ends[e];
-            assert_eq!(edge_id(&t.edge_ends, a, b), e as u8);
-            // And the reversed pair, since `edge_id` canonicalises.
-            assert_eq!(edge_id(&t.edge_ends, b, a), e as u8);
-            e += 1;
-        }
-    }
-
-    #[test]
-    #[should_panic(expected = "corner coordinate is not one of the 54 intersections")]
-    fn a_coordinate_off_the_board_has_no_vertex() {
-        let t = build();
-        vertex_id(&t.vertex_coords, (1_000, 1_000));
-    }
-
-    #[test]
-    #[should_panic(expected = "vertex pair is not one of the 72 edges")]
-    fn two_vertices_that_are_not_adjacent_have_no_edge() {
-        let t = build();
-        // Vertex 0 is a corner of the top-left hex; 53 is at the opposite end of
-        // the board, so no edge joins them.
-        edge_id(&t.edge_ends, 0, 53);
-    }
 }

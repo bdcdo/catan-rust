@@ -293,9 +293,12 @@ fn rolling_a_seven_opens_the_discard_phase() {
         "seed {seed} was chosen because it rolls a seven"
     );
     assert_eq!(s.current, 2, "the only over-full hand is asked");
-    assert_eq!(legal(&s).flags, 1 << flag::DISCARD);
+    assert_eq!(s.discard_owed, 4);
+    assert_eq!(legal(&s).flags, 1 << (flag::DISCARD_RESOURCE + WOOD as u32));
 
-    rules::apply(&mut s, &b, Action::new(K_DISCARD, 0));
+    for _ in 0..4 {
+        rules::apply(&mut s, &b, Action::new(K_DISCARD, WOOD));
+    }
     assert_eq!(s.players[2].hand_size(), 4, "eight cards lose four");
     assert_eq!(s.phase, Phase::MoveRobber);
     assert_eq!(s.current, 0, "control returns to the turn owner");
@@ -349,14 +352,18 @@ fn every_over_full_hand_discards_once_in_turn_order() {
             .collect();
         assert_eq!(owed.len(), over);
 
-        s.phase = Phase::Discard;
-        s.current = rules::robber::next_discarder(&s).expect("somebody owes");
+        s.turn_flags = flags::ROLLED;
+        rules::begin_seven(&mut s);
+        assert_eq!(s.phase, Phase::Discard);
         assert_eq!(s.current, 1, "the scan starts at the owner");
 
         let mut asked = Vec::new();
         while s.phase == Phase::Discard {
-            asked.push(s.current);
-            rules::apply(&mut s, &b, Action::new(K_DISCARD, 0));
+            if asked.last().copied() != Some(s.current) {
+                asked.push(s.current);
+            }
+            let a = legal(&s).select(0);
+            rules::apply(&mut s, &b, a);
         }
         assert_eq!(s.phase, Phase::MoveRobber);
         assert_eq!(
@@ -387,8 +394,14 @@ fn a_maximum_hand_discards_half_of_twenty() {
     give(&mut s, 0, [4, 4, 4, 4, 4]);
     assert_eq!(s.players[0].hand_size(), 20);
 
-    s.phase = Phase::Discard;
-    rules::apply(&mut s, &b, Action::new(K_DISCARD, 0));
+    s.turn_flags = flags::ROLLED;
+    rules::begin_seven(&mut s);
+    assert_eq!(s.phase, Phase::Discard);
+    assert_eq!(s.discard_owed, 10);
+    while s.phase == Phase::Discard {
+        let a = legal(&s).select(0);
+        rules::apply(&mut s, &b, a);
+    }
 
     assert_eq!(s.players[0].hand_size(), 10, "twenty cards lose ten");
     // Ten is still over the seven-card limit, and that is correct: the rule is

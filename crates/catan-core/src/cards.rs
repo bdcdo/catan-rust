@@ -55,6 +55,18 @@ pub const MIN_LARGEST_ARMY: u8 = 3;
 /// A hand strictly larger than this must discard on a 7.
 pub const HAND_LIMIT: u32 = 7;
 
+/// Maritime exchange rates: cards given away for one card back.
+///
+/// Every player may trade at 4:1; a generic port adds 3:1; a matching 2:1 port
+/// adds 2:1. All of the rates a player holds are generated, not just the best
+/// one, because **a worse rate is not dominated**: a trade moves the hand by
+/// `-(rate - 1)`, so the worse rate sheds more cards, and shedding is what the
+/// hand limit rewards. Nine cards with a 2:1 port trade down to eight, which
+/// still owes four on the next seven; at 4:1 they trade down to six, which owes
+/// nothing. The encoding that depends on this order is in `action.rs`.
+pub const TRADE_RATES: [u8; N_TRADE_RATES] = [4, 3, 2];
+pub const N_TRADE_RATES: usize = 3;
+
 const _: () = {
     let mut sum = 0u32;
     let mut i = 0;

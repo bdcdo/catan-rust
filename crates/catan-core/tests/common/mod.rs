@@ -266,14 +266,19 @@ pub fn ports_ref(s: &GameState, board: &Board, p: usize) -> u8 {
     out
 }
 
-pub fn rate_ref(ports: u8, r: usize) -> u8 {
-    if ports & (1 << r) != 0 {
-        2
-    } else if ports & (1 << catan_core::board::GENERIC_PORT) != 0 {
-        3
-    } else {
-        4
+/// Every maritime rate `ports` allows for giving away `r`.
+///
+/// Not an interval — a 2:1 port for `r` with no generic port allows 2 and 4 and
+/// not 3.
+pub fn rates_ref(ports: u8, r: usize) -> Vec<u8> {
+    let mut out = vec![4];
+    if ports & (1 << catan_core::board::GENERIC_PORT) != 0 {
+        out.push(3);
     }
+    if ports & (1 << r) != 0 {
+        out.push(2);
+    }
+    out
 }
 
 /// Can `p` legally build a road on `e`?
@@ -350,7 +355,13 @@ pub fn reference_legal_actions(s: &GameState, board: &Board) -> BTreeSet<Action>
             }
         }
 
-        Phase::Discard => add(K_DISCARD, 0),
+        Phase::Discard => {
+            for r in 0..N_RESOURCES {
+                if me.hand[r] > 0 {
+                    add(K_DISCARD, r as u8);
+                }
+            }
+        }
 
         Phase::MoveRobber => {
             for h in 0..N_HEXES as u8 {
@@ -408,13 +419,17 @@ pub fn reference_legal_actions(s: &GameState, board: &Board) -> BTreeSet<Action>
 
             let ports = ports_ref(s, board, p);
             for give in 0..N_RESOURCES {
-                let rate = rate_ref(ports, give);
-                if me.hand[give] < rate {
-                    continue;
-                }
-                for get in 0..N_RESOURCES {
-                    if get != give && s.bank[get] > 0 {
-                        add(K_MARITIME_TRADE, (give * N_RESOURCES + get) as u8);
+                for rate in rates_ref(ports, give) {
+                    if me.hand[give] < rate {
+                        continue;
+                    }
+                    for get in 0..N_RESOURCES {
+                        if get != give && s.bank[get] > 0 {
+                            let arg = (4 - rate as usize) * N_RESOURCES * N_RESOURCES
+                                + give * N_RESOURCES
+                                + get;
+                            add(K_MARITIME_TRADE, arg as u8);
+                        }
                     }
                 }
             }
@@ -716,12 +731,20 @@ pub fn check_invariants(s: &GameState, board: &Board) {
         );
     }
 
-    // P18: the discard phase has somebody who owes a discard, and it is the
-    // player being asked.
+    // P18: in the discard phase the current player owes at least one card,
+    // holds enough cards to pay the debt, and will keep at least ceil(8/2) = 4.
     if s.phase == Phase::Discard {
+        let held = s.players[s.current as usize].hand_size();
+        assert!(s.discard_owed > 0, "the discard phase with nothing owed");
         assert!(
-            rules::robber::owes_discard(s, s.current as usize),
-            "seat {} is discarding without being over the limit",
+            s.discard_owed as u32 <= held,
+            "seat {} owes {} cards but holds {held}",
+            s.current,
+            s.discard_owed
+        );
+        assert!(
+            held - s.discard_owed as u32 >= HAND_LIMIT.div_ceil(2),
+            "seat {} would keep fewer than half of the hand limit",
             s.current
         );
     }
@@ -746,6 +769,10 @@ pub fn check_invariants(s: &GameState, board: &Board) {
             s.current,
             turn_owner(s.turn),
             "only discarding may hand control to another seat"
+        );
+        assert_eq!(
+            s.discard_owed, 0,
+            "a debt of cards outside the discard phase"
         );
     }
 }

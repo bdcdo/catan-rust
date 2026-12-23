@@ -584,19 +584,22 @@ fn a_resource_may_not_be_traded_for_itself() {
     let trades = legal(&s).bank_trades;
     assert_ne!(trades, 0, "four of everything can trade at 4:1");
     for r in 0..N_RESOURCES {
-        let self_trade = r * N_RESOURCES + r;
-        assert_eq!(
-            trades & (1u32 << self_trade),
-            0,
-            "resource {r} was offered in exchange for itself"
-        );
+        for &rate in TRADE_RATES.iter() {
+            let self_trade = Action::trade(rate, r as u8, r as u8).arg();
+            assert_eq!(
+                trades & (1u128 << self_trade),
+                0,
+                "resource {r} was offered in exchange for itself at {rate}:1"
+            );
+        }
     }
-    // And every other pair is there, since the bank holds everything.
-    let mut expect = 0u32;
+    // And every other 4:1 pair is there, since the bank holds everything and
+    // player 0 holds no ports.
+    let mut expect = 0u128;
     for give_r in 0..N_RESOURCES {
         for get in 0..N_RESOURCES {
             if give_r != get {
-                expect |= 1 << (give_r * N_RESOURCES + get);
+                expect |= 1u128 << Action::trade(4, give_r as u8, get as u8).arg();
             }
         }
     }
