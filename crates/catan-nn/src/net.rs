@@ -186,9 +186,27 @@ impl Gnn {
             }
         }
         embed(&self.embed_hex, obs.hex, hd.f_hex as usize, &mut s.cur.h, d);
-        embed(&self.embed_vertex, obs.vertex, hd.f_vertex as usize, &mut s.cur.v, d);
-        embed(&self.embed_edge, obs.edge, hd.f_edge as usize, &mut s.cur.e, d);
-        embed(&self.embed_global, obs.global, hd.f_global as usize, &mut s.cur.g, d);
+        embed(
+            &self.embed_vertex,
+            obs.vertex,
+            hd.f_vertex as usize,
+            &mut s.cur.v,
+            d,
+        );
+        embed(
+            &self.embed_edge,
+            obs.edge,
+            hd.f_edge as usize,
+            &mut s.cur.e,
+            d,
+        );
+        embed(
+            &self.embed_global,
+            obs.global,
+            hd.f_global as usize,
+            &mut s.cur.g,
+            d,
+        );
 
         let Scratch {
             cur,

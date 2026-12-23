@@ -75,7 +75,12 @@ impl Stats {
         for (a, b) in self.winners.iter_mut().zip(winners) {
             *a += b;
         }
-        for (a, b) in self.vp_hist.iter_mut().flatten().zip(vp_hist.iter().flatten()) {
+        for (a, b) in self
+            .vp_hist
+            .iter_mut()
+            .flatten()
+            .zip(vp_hist.iter().flatten())
+        {
             *a += b;
         }
         for (a, b) in self.phase_decisions.iter_mut().zip(phase_decisions) {

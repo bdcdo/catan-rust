@@ -113,8 +113,7 @@ impl Header {
                     + linear(self.f_vertex.into(), d)
                     + linear(self.f_edge.into(), d)
                     + linear(self.f_global.into(), d);
-                let block =
-                    2 * linear(4 * d, d) + 2 * linear(3 * d, d) + 4 * 2 * d;
+                let block = 2 * linear(4 * d, d) + 2 * linear(3 * d, d) + 4 * 2 * d;
                 let global_policy = actions - (2 * 54 + 72 + 19);
                 let heads = linear(d, 2)
                     + linear(d, 1)

@@ -38,10 +38,7 @@ pub enum Seat {
     Heuristic,
     /// A `.ctnn` checkpoint. `temperature == 0` plays the argmax; above it, a
     /// sample from the softmax of the masked logits at that temperature.
-    Net {
-        net: Arc<Network>,
-        temperature: f32,
-    },
+    Net { net: Arc<Network>, temperature: f32 },
 }
 
 /// The four players of a lineup, in the order they were configured. Which
@@ -52,13 +49,7 @@ pub type Lineup = [Seat; N_PLAYERS];
 pub fn check_network(net: &Network) -> Result<(), String> {
     let h = net.header();
     let got = (h.obs_schema, h.f_hex, h.f_vertex, h.f_edge, h.f_global);
-    let want = (
-        OBS_SCHEMA,
-        F_H as u32,
-        F_V as u32,
-        F_E as u32,
-        F_G as u32,
-    );
+    let want = (OBS_SCHEMA, F_H as u32, F_V as u32, F_E as u32, F_G as u32);
     if got != want {
         return Err(format!(
             "checkpoint expects (obs_schema, f_hex, f_vertex, f_edge, f_global) = {got:?}, \
@@ -199,8 +190,7 @@ impl Table {
             BoardMode::Standard => Board::standard(),
         };
         let state = GameState::new(seed, &board);
-        let seats: [Seat; N_PLAYERS] =
-            std::array::from_fn(|s| lineup[players[s] as usize].clone());
+        let seats: [Seat; N_PLAYERS] = std::array::from_fn(|s| lineup[players[s] as usize].clone());
         let trackers = std::array::from_fn(|s| {
             matches!(seats[s], Seat::Agent | Seat::Net { .. }).then(|| BeliefTracker::new(s as u8))
         });

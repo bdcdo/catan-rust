@@ -12,7 +12,11 @@ use catan_core::{Board, GameState, Phase, rng};
 
 /// Ways to roll `n` with two dice.
 fn pips(n: u8) -> i32 {
-    if n == 0 { 0 } else { 6 - (i32::from(n) - 7).abs() }
+    if n == 0 {
+        0
+    } else {
+        6 - (i32::from(n) - 7).abs()
+    }
 }
 
 /// Expected production of a corner, with a small bonus per distinct resource.
@@ -133,9 +137,7 @@ pub fn choose(
             K_END_TURN => 0,
             K_MOVE_ROBBER => robber_value(s, board, arg),
             K_STEAL_FROM => s.players[arg as usize].hand_size() as i32,
-            K_DISCARD => {
-                i32::from(me.hand[arg as usize]) - i32::from(goal[arg as usize])
-            }
+            K_DISCARD => i32::from(me.hand[arg as usize]) - i32::from(goal[arg as usize]),
             K_CHOOSE_RESOURCE => {
                 let r = arg as usize;
                 10 * i32::from(goal[r].saturating_sub(me.hand[r])) - i32::from(me.hand[r])
