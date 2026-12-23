@@ -5,7 +5,7 @@
 //! immediately "kind 2 (road), edge 23". Bit-packing would buy nothing:
 //! `Action` never appears inside `GameState`.
 
-use crate::cards::N_RESOURCES;
+use crate::cards::{N_RESOURCES, N_TRADE_RATES};
 use crate::state::Phase;
 use crate::topology::{N_EDGES, N_HEXES, N_INTERSECTIONS};
 
@@ -13,7 +13,12 @@ pub const K_BUILD_SETTLEMENT: u8 = 0;
 pub const K_BUILD_CITY: u8 = 1;
 pub const K_BUILD_ROAD: u8 = 2;
 pub const K_MOVE_ROBBER: u8 = 3;
-/// `arg` is `give * 5 + get`; the diagonal (`give == get`) is never legal.
+/// `arg` is `rate_index(rate) * 25 + give * 5 + get`, where `rate` is how many
+/// cards are given away. The diagonal (`give == get`) is never legal.
+///
+/// The rate is part of the action because the player picks it: holding a 3:1
+/// port does not make the 4:1 trade illegal, and it is not even dominated —
+/// see [`crate::cards::TRADE_RATES`].
 pub const K_MARITIME_TRADE: u8 = 4;
 pub const K_ROLL: u8 = 5;
 pub const K_END_TURN: u8 = 6;
@@ -22,7 +27,11 @@ pub const K_PLAY_KNIGHT: u8 = 8;
 pub const K_PLAY_ROAD_BUILDING: u8 = 9;
 pub const K_PLAY_YEAR_OF_PLENTY: u8 = 10;
 pub const K_PLAY_MONOPOLY: u8 = 11;
-/// The engine picks which cards go, see `rules::robber::choose_discard`.
+/// Give up one card. `arg` is the resource.
+///
+/// One action per card rather than one action per discard: the rules give the
+/// choice to the player, and a single opaque `K_DISCARD` gave it to the engine.
+/// `GameState::discard_owed` carries how many are still due.
 pub const K_DISCARD: u8 = 12;
 /// Year of Plenty pick, or Monopoly pick. `arg` is the resource.
 pub const K_CHOOSE_RESOURCE: u8 = 13;
@@ -57,7 +66,7 @@ pub const KIND_ARITY: [usize; N_KINDS] = [
     N_INTERSECTIONS,
     N_EDGES,
     N_HEXES,
-    N_RESOURCES * N_RESOURCES,
+    N_TRADE_RATES * N_RESOURCES * N_RESOURCES,
     1,
     1,
     1,
@@ -65,7 +74,7 @@ pub const KIND_ARITY: [usize; N_KINDS] = [
     1,
     1,
     1,
-    1,
+    N_RESOURCES,
     N_RESOURCES,
     crate::state::N_PLAYERS,
     1,
@@ -103,16 +112,37 @@ impl Action {
         self.0 as u8
     }
 
-    /// Decompose a maritime trade into `(give, get)`.
+    /// Decompose a maritime trade into `(rate, give, get)`, where `rate` is how
+    /// many cards are given away.
     #[inline]
-    pub const fn trade_pair(self) -> (u8, u8) {
-        (self.arg() / 5, self.arg() % 5)
+    pub const fn trade_triple(self) -> (u8, u8, u8) {
+        let arg = self.arg();
+        let pair = arg % 25;
+        (rate_of_index(arg / 25), pair / 5, pair % 5)
     }
 
     #[inline]
-    pub const fn trade(give: u8, get: u8) -> Action {
-        Action::new(K_MARITIME_TRADE, give * 5 + get)
+    pub const fn trade(rate: u8, give: u8, get: u8) -> Action {
+        Action::new(K_MARITIME_TRADE, rate_index(rate) * 25 + give * 5 + get)
     }
+}
+
+/// Position of `rate` in [`crate::cards::TRADE_RATES`].
+///
+/// The table is `[4, 3, 2]`, so this is one subtraction rather than a lookup —
+/// pinned by the `const _` below, which fails the build if the table is
+/// reordered or extended without revisiting this.
+#[inline]
+pub const fn rate_index(rate: u8) -> u8 {
+    debug_assert!(matches!(rate, 2..=4));
+    4 - rate
+}
+
+/// Inverse of [`rate_index`].
+#[inline]
+pub const fn rate_of_index(i: u8) -> u8 {
+    debug_assert!(i < N_TRADE_RATES as u8);
+    4 - i
 }
 
 impl core::fmt::Debug for Action {
@@ -122,10 +152,10 @@ impl core::fmt::Debug for Action {
         if KIND_ARITY.get(k).copied().unwrap_or(1) == 1 {
             write!(f, "{name}")
         } else if self.kind() == K_MARITIME_TRADE {
-            let (give, get) = self.trade_pair();
+            let (rate, give, get) = self.trade_triple();
             write!(
                 f,
-                "trade({}->{})",
+                "trade({rate}:1 {}->{})",
                 crate::cards::RESOURCE_NAMES[give as usize],
                 crate::cards::RESOURCE_NAMES[get as usize]
             )
@@ -180,11 +210,23 @@ pub const PHASE_KINDS: [u32; crate::state::N_PHASES] = {
 
 const _: () = {
     assert!(size_of::<Action>() == 2);
-    // 54 settlements + 54 cities + 72 roads + 19 robber hexes + 25 trade pairs
-    // + 5 resource picks + 4 steal targets + 8 singleton kinds + skip = 242.
-    // Five of the trade pairs are the give == get diagonal and are never legal,
-    // so 237 actions are actually reachable.
-    assert!(ACTION_SPACE == 242);
+    // 54 settlements + 54 cities + 72 roads + 19 robber hexes + 75 trades
+    // (3 rates x 25 pairs) + 5 discards + 5 resource picks + 4 steal targets
+    // + 7 singleton kinds + skip = 296. Fifteen of the trades are the
+    // give == get diagonal and are never legal, so 281 are actually reachable.
+    //
+    // This width is what the PyO3 one-hot at M5 will be, and nothing is built
+    // on it yet. It last changed here, when maritime trade stopped emitting
+    // only the best rate and discard became a per-card choice.
+    assert!(ACTION_SPACE == 296);
+    // `rate_index` is arithmetic rather than a search of TRADE_RATES. If the
+    // table is ever reordered, this is what says so.
+    let mut i = 0;
+    while i < N_TRADE_RATES {
+        assert!(rate_index(crate::cards::TRADE_RATES[i]) as usize == i);
+        assert!(rate_of_index(i as u8) == crate::cards::TRADE_RATES[i]);
+        i += 1;
+    }
 };
 
 #[cfg(test)]
@@ -203,14 +245,26 @@ mod tests {
     }
 
     #[test]
-    fn trade_pairs_round_trip() {
-        for give in 0..N_RESOURCES as u8 {
-            for get in 0..N_RESOURCES as u8 {
-                let a = Action::trade(give, get);
-                assert_eq!(a.kind(), K_MARITIME_TRADE);
-                assert_eq!(a.trade_pair(), (give, get));
+    fn trade_triples_round_trip() {
+        let mut seen = std::collections::HashSet::new();
+        for &rate in crate::cards::TRADE_RATES.iter() {
+            for give in 0..N_RESOURCES as u8 {
+                for get in 0..N_RESOURCES as u8 {
+                    let a = Action::trade(rate, give, get);
+                    assert_eq!(a.kind(), K_MARITIME_TRADE);
+                    assert_eq!(a.trade_triple(), (rate, give, get));
+                    assert!(
+                        (a.arg() as usize) < KIND_ARITY[K_MARITIME_TRADE as usize],
+                        "{a:?} encodes outside the kind's arity"
+                    );
+                    // The three rates must not alias: the whole point of the
+                    // widening is that trading 4 wood is a different action
+                    // from trading 3 wood for the same card.
+                    assert!(seen.insert(a), "{a:?} collides with another trade");
+                }
             }
         }
+        assert_eq!(seen.len(), KIND_ARITY[K_MARITIME_TRADE as usize]);
     }
 
     #[test]

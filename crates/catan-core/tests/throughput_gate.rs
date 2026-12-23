@@ -65,11 +65,27 @@ fn m2_throughput_gate() {
     // Actions, not decisions: eliding forced states moves decisions/game
     // without a single rule changing, so it is the wrong thing to hang a
     // rules-bug detector on.
+    //
+    // The band is deliberately narrow, and the width is chosen against a
+    // specific adversary rather than by taste. A 10x window admits a substantial
+    // rules regression without complaint, which makes the check decorative; so
+    // does +/- 25%, because the largest rules change this engine has yet made --
+    // handing the discard back to the player -- moved actions/game by only
+    // +19.7% (960.7 -> 1180.5 at the reporting seed). A band that a full revert
+    // of that change fits inside is not a rules-bug detector.
+    //
+    // So: +/- 8% around the measured 1192 at this seed. The noise this has to
+    // absorb is seed variation over GAMES, not machine speed -- actions/game is
+    // deterministic in the seed and does not depend on the runner at all -- and
+    // over 400 games that is well inside a percent. Anything that moves this
+    // figure by 8% has moved a rule.
     let apg = stats.actions_per_game();
     assert!(
-        (300.0..3000.0).contains(&apg),
-        "actions/game is {apg:.0}, which points at a rules bug rather than a \
-         performance problem -- diagnose game length first"
+        (1100.0..1300.0).contains(&apg),
+        "actions/game is {apg:.0}, outside the band anchored at 1192. That \
+         points at a rules bug rather than a performance problem -- diagnose \
+         game length first. If the rules really did change, re-measure and \
+         re-anchor the band in the same commit"
     );
 
     assert!(
