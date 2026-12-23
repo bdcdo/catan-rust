@@ -208,20 +208,26 @@ fn without_auto_reset_a_finished_env_offers_only_skip() {
 
 #[test]
 fn explicit_seeds_replay_the_same_games() {
-    let mut a = Run::new(config(3));
+    // Without auto-reset: the game after this one comes from the master seed.
+    let one_game = Config {
+        auto_reset: false,
+        ..config(3)
+    };
+    let mut a = Run::new(one_game.clone());
     let mut b = Run::new(Config {
         seed: 12345,
-        ..config(3)
+        ..one_game
     });
     for run in [&mut a, &mut b] {
         run.env
             .reset(Some(&[7, 8, 9]), &mut run.obs, &mut run.mask)
             .unwrap();
     }
-    for _ in 0..50 {
+    for _ in 0..500 {
         a.step();
         b.step();
         assert_eq!(a.obs, b.obs);
+        assert_eq!(a.outcomes(), b.outcomes());
     }
     assert!(a.env.reset(Some(&[1]), &mut a.obs, &mut a.mask).is_err());
 }
