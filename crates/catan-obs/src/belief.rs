@@ -47,7 +47,7 @@ impl HandBelief {
             self.max[r] >= n,
             "spent more than the tracker thought possible"
         );
-        self.size -= n;
+        self.size = self.size.saturating_sub(n);
         self.min[r] = self.min[r].saturating_sub(n);
         self.max[r] = self.max[r].saturating_sub(n);
         self.expected[r] = (self.expected[r] - n as f32).max(0.0);
@@ -119,7 +119,8 @@ impl BeliefTracker {
 
     /// A tracker joining a game in progress, with no history: opponents' hands
     /// are bounded only by their sizes and the resource totals, and every
-    /// unplayed development card is taken to be one turn old.
+    /// unplayed development card is taken to be one turn old, except the
+    /// observer's own purchases this turn, which the view knows.
     pub fn from_view(view: &ObserverView) -> BeliefTracker {
         let mut t = BeliefTracker::new(view.seat);
         t.turn = view.turn;
@@ -139,8 +140,14 @@ impl BeliefTracker {
                 h.expected = pool
                     .map(|n| h.size as f32 * n as f32 / if pooled > 0.0 { pooled } else { 1.0 });
             }
-            for _ in 0..seat.dev_count {
-                t.devs[q].push(view.turn.saturating_sub(1));
+            let fresh: u8 = if rel == 0 {
+                view.bought_this_turn.iter().sum()
+            } else {
+                0
+            };
+            for i in 0..seat.dev_count {
+                let turns_ago = u16::from(i < seat.dev_count - fresh);
+                t.devs[q].push(view.turn.saturating_sub(turns_ago));
             }
         }
         t.refine();
@@ -245,11 +252,11 @@ impl BeliefTracker {
                         continue;
                     }
                     let h = &mut self.hands[q];
-                    h.size -= n;
+                    h.size = h.size.saturating_sub(n);
                     h.min[r] = 0;
                     h.max[r] = 0;
                     h.expected[r] = 0.0;
-                    self.held[r] -= n;
+                    self.held[r] = self.held[r].saturating_sub(n);
                     total += n;
                 }
                 self.gain(seat, r, total);
@@ -269,7 +276,7 @@ impl BeliefTracker {
 
     fn lose(&mut self, seat: u8, r: usize, n: u8) {
         self.hands[seat as usize].lose(r, n);
-        self.held[r] -= n;
+        self.held[r] = self.held[r].saturating_sub(n);
     }
 
     fn pay(&mut self, seat: u8, cost: [u8; N_RESOURCES]) {
@@ -298,7 +305,7 @@ impl BeliefTracker {
             giver.min[r] = giver.min[r].saturating_sub(1);
             taker.max[r] += 1;
         }
-        giver.size -= 1;
+        giver.size = giver.size.saturating_sub(1);
         taker.size += 1;
         self.hands[victim] = giver;
         self.hands[thief] = taker;
@@ -330,6 +337,10 @@ impl BeliefTracker {
                     let max = old_max.min(size - (row_min - old_min)).min(of_r - col_min);
                     let min = old_min.max(size - (row_max - old_max)).max(of_r - col_max);
                     debug_assert!(0 <= min && min <= max, "the log contradicts itself");
+                    // A tracker that missed events must still terminate, with
+                    // bounds `determinize` can reject.
+                    let max = max.max(0);
+                    let min = min.clamp(0, max);
                     if (min, max) != (old_min, old_max) {
                         self.hands[q].min[r] = min as u8;
                         self.hands[q].max[r] = max as u8;
