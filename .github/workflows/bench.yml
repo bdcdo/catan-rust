@@ -53,8 +53,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.94.1
       - uses: Swatinem/rust-cache@v2
 
+      # The restored target cache can leave `target/criterion` without its
+      # files. Criterion then prints an error in the middle of each result line
+      # and nothing can be parsed. Comparison is against the history below, not
+      # against Criterion's own baseline.
       - name: Run benchmarks
-        run: cargo bench -p catan-core --locked -- --output-format bencher | tee bench.txt
+        run: |
+          rm -rf target/criterion
+          cargo bench -p catan-core --locked -- --output-format bencher | tee bench.txt
 
       # History is a JSON file carried between runs in the Actions cache: the
       # default branch saves it, pull requests compare against the last save.
