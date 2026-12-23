@@ -428,9 +428,6 @@ impl PyVecEnv {
             .map_err(value_err)?;
         self.started = true;
         self.write_info(py)?;
-        for array in [&self.buffers.done, &self.buffers.truncated] {
-            array.bind(py).readwrite().as_slice_mut()?.fill(false);
-        }
         Ok((self.obs(py)?, self.info(py)?))
     }
 

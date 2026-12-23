@@ -46,7 +46,10 @@ fn robber_value(s: &GameState, board: &Board, hex: u8) -> i32 {
         if p == s.current as usize {
             value -= 10 * weight * pieces;
         } else {
-            value += weight * pieces * (1 + i32::from(player.vps));
+            // Public points only: the victory-point cards in an opponent's hand
+            // are hidden.
+            let shown = player.vps - player.devs[VICTORY_POINT as usize];
+            value += weight * pieces * (1 + i32::from(shown));
         }
     }
     value
