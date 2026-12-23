@@ -48,14 +48,17 @@ image = (
     .apt_install("build-essential", "curl")
     # No default toolchain: rustup takes the one rust-toolchain.toml pins.
     .run_commands(
-        "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none"
+        # Two commands, not a pipe: a failed download must fail the build.
+        "curl -sSf https://sh.rustup.rs -o /tmp/rustup.sh",
+        "sh /tmp/rustup.sh -y --profile minimal --default-toolchain none",
     )
     .uv_pip_install("torch==2.16.0", "numpy==2.5.5")
 )
 for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
     image = image.add_local_file(REPO / name, f"/src/{name}", copy=True)
 image = (
-    image.add_local_dir(REPO / "crates", "/src/crates", copy=True)
+    # Bytecode from local test runs would rebuild the engine for nothing.
+    image.add_local_dir(REPO / "crates", "/src/crates", copy=True, ignore=["**/__pycache__"])
     .run_commands('PATH="$HOME/.cargo/bin:$PATH" pip install /src/crates/catan-py')
     .env({"CATAN_T3_GPU": T3_GPU, "CATAN_T3_HOURS": str(T3_HOURS)})
     .add_local_python_source("catan_train", "experiments")
@@ -65,6 +68,7 @@ image = (
 def _remote(config: dict, commit: str) -> tuple[dict, bytes]:
     out = Path(tempfile.mkdtemp())
     record = run_experiment(config, out, device="cuda", commit=commit)
+    record["hardware"]["cpus_reserved"] = CPUS  # "cpus" counts the host's
     return record, (out / record["weights"]["file"]).read_bytes()
 
 
