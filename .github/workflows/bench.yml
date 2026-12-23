@@ -61,7 +61,8 @@ jobs:
           tool: cargo
           output-file-path: bench.txt
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          # History lives on gh-pages; the branch is created on first run.
+          # History lives on the gh-pages branch. The action fetches it and fails
+          # if it does not exist; it does not create it.
           auto-push: ${{ github.event_name == 'push' }}
           alert-threshold: "130%"
           # Commenting with a read-only token fails the job.
