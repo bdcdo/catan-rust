@@ -103,13 +103,16 @@ def self_play(
     games: int,
     temperature: float,
     rng: np.random.Generator,
-) -> D.Dataset:
+    budget: Budget | None = None,
+) -> D.Dataset | None:
+    """Like ``data.generate``, with the search's visit counts."""
+    budget = budget or Budget()
     recorder = D.Recorder(env.num_envs)
     played = 0
-    while played < games:
+    while played < games and not budget.expired():
         env.reset(rng.integers(0, 2**31, env.num_envs))
         live = set(range(env.num_envs))
-        while live:
+        while live and not budget.expired():
             obs, seats = env.observe()
             actions = obs.mask.argmax(-1)  # forced moves and finished games
             rows = [i for i in sorted(live) if obs.mask[i].sum() > 1]
@@ -158,8 +161,6 @@ def train_exit(
     budget: Budget | None = None,
     seed: int = 0,
 ) -> dict[str, float]:
-    """The budget is checked between steps; an iteration's self-play, once
-    started, finishes."""
     budget = budget or Budget()
     rng = np.random.default_rng(seed)
     search = search or RootSearch(model)
@@ -167,7 +168,10 @@ def train_exit(
     buffer: deque[D.Dataset] = deque(maxlen=cfg.window)
     metrics, iterations = {}, 0
     while iterations < cfg.iterations and not budget.expired():
-        buffer.append(self_play(env, search, cfg.games_per_iter, cfg.temperature, rng))
+        games = self_play(env, search, cfg.games_per_iter, cfg.temperature, rng, budget)
+        if games is None:
+            break
+        buffer.append(games)
         data = D.Dataset.cat(list(buffer))
         for _ in range(cfg.train_steps):
             if budget.expired():

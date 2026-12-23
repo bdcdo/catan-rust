@@ -62,6 +62,17 @@ def test_damaged_files_are_rejected(tmp_path, small_model, corrupt):
         ctnn.load_ctnn(path)
 
 
+def test_an_absurd_depth_is_refused_before_building(tmp_path, small_model):
+    path = tmp_path / "m.ctnn"
+    ctnn.export_ctnn(small_model, path)
+    blob = bytearray(path.read_bytes())
+    struct.pack_into("<I", blob, 36, 4_000_000_000)
+    struct.pack_into("<I", blob, 56, zlib.crc32(blob[:56] + blob[64:]))
+    path.write_bytes(bytes(blob))
+    with pytest.raises(ctnn.CtnnError, match="depth"):
+        ctnn.load_ctnn(path)
+
+
 @pytest.mark.skipif(
     not (TOOLS / "ctnn_reference.py").exists(), reason="catan-nn reference not in this tree"
 )

@@ -27,6 +27,7 @@ import numpy as np
 
 from . import actions as A
 from . import features as F
+from .budget import Budget
 from .env import EnvProtocol, GameResult
 from .policy import Policy
 
@@ -70,7 +71,10 @@ class Dataset:
         return Dataset(
             F.Obs.cat([d.obs for d in items]),
             *(np.concatenate([getattr(d, k) for d in items]) for k in _TARGETS),
-            None if items[0].visits is None else np.concatenate([d.visits for d in items]),
+            # Search targets survive only if every part has them.
+            None
+            if any(d.visits is None for d in items)
+            else np.concatenate([d.visits for d in items]),
         )
 
     def augment(self, k: np.ndarray) -> Dataset:
@@ -167,19 +171,27 @@ class Recorder:
             )
         )
 
-    def dataset(self) -> Dataset:
-        return Dataset.cat(self._done)
+    def dataset(self) -> Dataset | None:
+        """The finished games, or ``None`` if there are none."""
+        return Dataset.cat(self._done) if self._done else None
 
 
-def generate(env: EnvProtocol, teacher: Policy, games: int, seed: int) -> Dataset:
-    """Play ``teacher`` against itself and record every decision."""
+def generate(
+    env: EnvProtocol, teacher: Policy, games: int, seed: int, budget: Budget | None = None
+) -> Dataset | None:
+    """Play ``teacher`` against itself and record every decision.
+
+    Stops when the budget runs out, keeping the games that had finished; ``None``
+    if none had.
+    """
+    budget = budget or Budget()
     rng = np.random.default_rng(seed)
     recorder = Recorder(env.num_envs)
     played = 0
-    while played < games:
+    while played < games and not budget.expired():
         env.reset(rng.integers(0, 2**31, env.num_envs))
         live = set(range(env.num_envs))
-        while live:
+        while live and not budget.expired():
             obs, seats = env.observe()
             actions = teacher.act(obs, rng)
             for i in live:

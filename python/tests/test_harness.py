@@ -39,6 +39,12 @@ def test_tier_budgets_are_locked():
     assert not gpu_in_tier("T1", "NVIDIA L40S") and not gpu_in_tier("T2", None)
 
 
+def test_max_blocks_is_a_hard_cap():
+    env = MockCatanEnv(4, max_turns=20)
+    result = evaluate(env, RandomPolicy(), RandomPolicy(), max_blocks=6, seed=0)
+    assert result["blocks"] == 6 and result["games"] == 24
+
+
 def test_evaluation_is_seeded_and_paired():
     def play():
         return evaluate(
@@ -77,6 +83,16 @@ def test_exit_needs_an_env_that_can_be_cloned():
         run.validate_config(config)
 
 
+@pytest.mark.parametrize(
+    "change", [{"eval": {"max_block": 4}}, {"baseline": "no-such.ctnn"}], ids=["eval", "baseline"]
+)
+def test_what_would_fail_after_training_fails_before(tmp_path, monkeypatch, change):
+    monkeypatch.setattr(run, "train", lambda *a: pytest.fail("trained anyway"))
+    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | change
+    with pytest.raises((ValueError, FileNotFoundError)):
+        run.run_experiment(config, tmp_path, device="cpu")
+
+
 def test_experiment_writes_an_append_only_record(tmp_path):
     config = {
         "name": "unit",
@@ -103,4 +119,6 @@ def test_experiment_writes_an_append_only_record(tmp_path):
     # The exported weights work as the next experiment's baseline.
     config["baseline"] = str(tmp_path / "runs" / record["weights"]["file"])
     config["stages"] = {}
-    assert run.run_experiment(config, tmp_path / "next", device="cpu")["eval"]["games"] == 8
+    again = run.run_experiment(config, tmp_path / "runs", device="cpu")
+    assert again["eval"]["games"] == 8
+    assert again["weights"]["file"] != record["weights"]["file"]  # baseline left intact

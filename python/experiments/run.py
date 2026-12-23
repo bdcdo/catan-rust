@@ -81,6 +81,9 @@ def validate_config(config: dict) -> None:
             raise ValueError(f"stage {stage!r} needs a positive share")
     if "exit" in config["stages"] and not hasattr(ENVS[config["env"]], "clone_game"):
         raise ValueError(f"env {config['env']!r} has no clone_game, so it cannot run 'exit'")
+    eval_keys = {f.name for f in fields(SPRT)} | {"num_envs", "max_blocks"}
+    if unknown := set(config.get("eval", {})) - eval_keys:
+        raise ValueError(f"unknown keys in 'eval': {sorted(unknown)}")
     total = sum(d["share"] for d in config["stages"].values())
     if total > 1 + 1e-9:
         raise ValueError(f"stage shares sum to {total}")
@@ -94,7 +97,11 @@ def git_commit() -> str:
         def git(*args):
             return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
 
-        dirty = "-dirty" if git("status", "--porcelain", "--untracked-files=no") else ""
+        # New source files count; the ledger's own uncommitted records do not.
+        status = git(
+            "status", "--porcelain", "--", ":/", ":(top,exclude)python/experiments/records"
+        )
+        dirty = "-dirty" if status else ""
         return git("rev-parse", "HEAD") + dirty
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
@@ -112,7 +119,19 @@ def hardware(device: str) -> dict:
     }
 
 
-def train(config: dict, model: BoardGNN, total_seconds: float | None) -> dict:
+def load_for(env: str, path: str, device: str) -> BoardGNN:
+    """A checkpoint that can play on ``env``."""
+    model = load_ctnn(path).to(device).eval()
+    if model.config.obs_schema != ENVS[env].obs_spec.schema:
+        raise ValueError(
+            f"{path} reads observation schema {model.config.obs_schema}, not {env!r}'s"
+        )
+    return model
+
+
+def train(
+    config: dict, model: BoardGNN, total_seconds: float | None, anchor: BoardGNN | None = None
+) -> dict:
     """Run the configured stages in order, each with its share of the budget."""
     env_cls, seed, stages = ENVS[config["env"]], config["seed"], config["stages"]
     metrics = {}
@@ -124,22 +143,24 @@ def train(config: dict, model: BoardGNN, total_seconds: float | None) -> dict:
             return Budget()
         return Budget(min(total_seconds * d["share"], clock.remaining()))
 
-    anchor = None
+    given_anchor = anchor
     if d := stages.get("imitation"):
         budget = stage_budget(d)
         if d.get("data"):
             dataset = D.Dataset.cat([D.load(p) for p in d["data"]])
         else:
             env = env_cls(d.get("num_envs", 16))
-            dataset = D.generate(env, BuildFirstPolicy(), d.get("teacher_games", 64), seed)
+            games = d.get("teacher_games", 64)
+            dataset = D.generate(env, BuildFirstPolicy(), games, seed, budget)
+            if dataset is None:
+                raise RuntimeError("the imitation budget ended before any teacher game did")
         m = train_imitation(model, dataset, _pick(ImitationConfig, d), budget, seed)
         metrics["imitation"] = m | {"records": len(dataset), "seconds": budget.elapsed()}
-        anchor = model if m["steps"] else None  # never anchor to random weights
+        if given_anchor is None and m["steps"]:  # never anchor to random weights
+            anchor = model
 
     if d := stages.get("ppo"):
         budget = stage_budget(d)
-        if path := d.get("anchor"):
-            anchor = load_ctnn(path).to(next(model.parameters()).device)
         env = env_cls(d.get("num_envs", 16))
         m = train_ppo(model, env, _pick(PPOConfig, d), anchor, budget, seed)
         metrics["ppo"] = m | {"seconds": budget.elapsed()}
@@ -162,23 +183,30 @@ def run_experiment(config: dict, out_dir: Path = RUNS, device: str | None = None
     seconds = budget_seconds(config["tier"], config.get("budget_seconds"))
     started = datetime.now(timezone.utc)
     hw = hardware(device)
+    commit = git_commit()  # the code that is about to run
 
-    spec = ENVS[config["env"]].obs_spec
-    model = BoardGNN(ModelConfig.for_spec(spec, **config.get("model", {}))).to(device)
-    clock = Budget(seconds)
-    metrics = train(config, model, seconds)
-    train_seconds = clock.elapsed()
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    weights = out_dir / f"{config['name']}-s{config['seed']}.ctnn"
-    export_ctnn(model, weights)
-
+    # Load what the config points at before spending the budget.
     baseline = config["baseline"]
     opponent = (
         RandomPolicy()
         if baseline == "random"
-        else NetworkPolicy(load_ctnn(baseline).to(device).eval())
+        else NetworkPolicy(load_for(config["env"], baseline, device))
     )
+    path = config["stages"].get("ppo", {}).get("anchor")
+    anchor = load_for(config["env"], path, device) if path else None
+
+    spec = ENVS[config["env"]].obs_spec
+    model = BoardGNN(ModelConfig.for_spec(spec, **config.get("model", {}))).to(device)
+    clock = Budget(seconds)
+    metrics = train(config, model, seconds, anchor)
+    train_seconds = clock.elapsed()
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # Unique per run: a rerun must never overwrite an accepted baseline.
+    stamp = started.strftime("%Y%m%dT%H%M%S%f")
+    weights = out_dir / f"{config['name']}-s{config['seed']}-{stamp}.ctnn"
+    export_ctnn(model, weights)
+
     e = dict(config.get("eval", {}))
     env = ENVS[config["env"]](e.pop("num_envs", 16))
     max_blocks = e.pop("max_blocks", 256)
@@ -195,7 +223,7 @@ def run_experiment(config: dict, out_dir: Path = RUNS, device: str | None = None
     return {
         "status": status,
         "started_utc": started.isoformat(timespec="seconds"),
-        "commit": git_commit(),
+        "commit": commit,
         "tier": config["tier"],
         "seed": config["seed"],
         "budget_seconds": seconds,

@@ -85,8 +85,13 @@ def collect(
     league: League,
     cfg: PPOConfig,
     rng: np.random.Generator,
-) -> Rollout:
-    """Play one full game in every env and keep the learner's decisions."""
+    budget: Budget | None = None,
+) -> Rollout | None:
+    """Play one full game in every env and keep the learner's decisions.
+
+    ``None`` if the budget runs out first.
+    """
+    budget = budget or Budget()
     env.reset(rng.integers(0, 2**31, env.num_envs))
     seat_policy: list[list[Policy | None]] = []  # None marks the learner
     for _ in range(env.num_envs):
@@ -101,6 +106,8 @@ def collect(
     results = [None] * env.num_envs
     model.eval()
     while any(r is None for r in results):
+        if budget.expired():
+            return None
         obs, seats = env.observe()
         actions = np.zeros(env.num_envs, np.int64)
         groups: dict[int, tuple[Policy | None, list[int]]] = {}
@@ -231,7 +238,9 @@ def train_ppo(
     league = League(cfg.pool_size)
     metrics, iterations, decisions = {}, 0, 0
     while iterations < cfg.iterations and not budget.expired():
-        rollout = collect(env, model, league, cfg, rng)
+        rollout = collect(env, model, league, cfg, rng, budget)
+        if rollout is None:
+            break
         metrics = ppo_update(model, opt, rollout, cfg, anchor, rng)
         iterations += 1
         decisions += len(rollout)

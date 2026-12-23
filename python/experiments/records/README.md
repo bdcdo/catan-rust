@@ -19,9 +19,8 @@ record shows that the harness works and says nothing about playing strength.
 3. Run it at the same tier budget. Commit the record whatever the verdict.
 4. Only an `accepted` record becomes the new baseline.
 
-The budget is checked between optimisation steps and between self-play
-iterations, so a run can end slightly over it; `train_seconds` is what it
-actually used. The Modal runner adds a hard timeout.
+The budget is checked between moves and between optimisation steps, so a run
+ends at most one step over it; `train_seconds` is what it actually used. The Modal runner adds a hard timeout.
 
 Weights are not in git. A budget in seconds buys different amounts of training
 on different machines, so compare records from the same hardware.
@@ -32,4 +31,5 @@ on different machines, so compare records from the same hardware.
 | T2 Mid | <= 2 h | 1x A100 or H100 |
 | T3 Flagship / Open | open | anything, disclosed in the record |
 
-`hardware_in_tier` says whether the GPU matched the table.
+`hardware_in_tier` says whether the GPU is one the table names. A laptop run
+records `false`, and its `hardware` block says what it was.

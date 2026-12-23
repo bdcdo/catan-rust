@@ -138,7 +138,7 @@ class Obs:
 
     def __getitem__(self, i) -> Obs:
         if isinstance(i, (int, np.integer)):
-            i = slice(int(i), int(i) + 1)
+            i = slice(int(i), int(i) + 1 or None)
         return Obs(*(a[i].copy() for a in self.arrays().values()), schema=self.schema)
 
     @staticmethod

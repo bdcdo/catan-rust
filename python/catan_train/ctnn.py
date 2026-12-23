@@ -77,6 +77,9 @@ def load_ctnn(path: str | Path) -> BoardGNN:
         raise CtnnError("not a .ctnn file")
     if version != FORMAT_VERSION or arch != ARCH_BOARD_GNN or reserved != 0:
         raise CtnnError(f"unsupported version {version} or architecture {arch}")
+    # A header can ask for billions of layers; refuse before building them.
+    if width > 4096 or layers > 64:
+        raise CtnnError(f"implausible width {width} or depth {layers}")
     if actions != A.ACTION_SPACE or aux < 1:
         raise CtnnError(f"unsupported action space {actions} or aux width {aux}")
     if len(payload) != 4 * count:

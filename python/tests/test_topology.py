@@ -21,6 +21,13 @@ def test_numbering_matches_the_engine_snapshot():
     assert pairs == topo.EDGE_ENDS
 
 
+def test_symmetry_indices_match_the_engine():
+    # The values pinned in crates/catan-core/tests/symmetry.rs: k = 1 rotates
+    # and k = 6 mirrors, in the same direction on both sides.
+    assert topo.HEX_PERM[1][0] == 7
+    assert topo.HEX_PERM[6][0] == 2
+
+
 def test_incidence_counts():
     assert topo.incidence_vertex_hex().sum() == 19 * 6
     assert topo.incidence_vertex_edge().sum() == 72 * 2

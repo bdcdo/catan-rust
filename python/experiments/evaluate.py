@@ -16,10 +16,10 @@ def play_block(
     baseline: Policy,
     board_seeds: np.ndarray,
     rng: np.random.Generator,
-) -> tuple[np.ndarray, int]:
-    """Play every board four times. Returns per-board scores and truncations."""
+) -> tuple[np.ndarray, np.ndarray]:
+    """Play every board four times. Returns per-board scores and truncated games."""
     score = np.zeros(env.num_envs)
-    truncated = 0
+    truncated = np.zeros(env.num_envs, np.int64)
     for candidate_seat in range(4):
         env.reset(board_seeds)
         results = [None] * env.num_envs
@@ -41,7 +41,7 @@ def play_block(
                     results[i] = result
         for i, result in enumerate(results):
             if result.winner < 0:
-                truncated += 1
+                truncated[i] += 1
                 score[i] += 0.25  # an unfinished game is a four-way draw
             else:
                 score[i] += result.winner == candidate_seat
@@ -63,8 +63,9 @@ def evaluate(
         scores, cut = play_block(
             env, candidate, baseline, rng.integers(0, 2**31, env.num_envs), rng
         )
-        blocks.extend(scores.tolist())
-        truncated += cut
+        keep = max_blocks - len(blocks)
+        blocks.extend(scores[:keep].tolist())
+        truncated += int(cut[:keep].sum())
         verdict = sprt.verdict(blocks)
     return summarize(blocks) | {
         "blocks": len(blocks),

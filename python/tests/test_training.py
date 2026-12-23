@@ -7,9 +7,11 @@ import torch
 from catan_train import actions as A
 from catan_train import data as D
 from catan_train import ppo
+from catan_train.budget import Budget
 from catan_train.env import GameResult, MockCatanEnv
 from catan_train.exiter import ExItConfig, RootSearch, exit_step, self_play, train_exit
 from catan_train.imitation import ImitationConfig, imitation_step
+from catan_train.policy import RandomPolicy
 
 
 def _weights(model):
@@ -21,6 +23,28 @@ def test_mock_games_end_and_cover_the_board_heads(records):
     kinds = {name for name, sl in A.SLICE.items() if records.obs.mask[:, sl].any()}
     assert {"settlement", "city", "road", "robber", "trade", "end_turn"} <= kinds
     assert set(records.winner) <= {-1, 0, 1, 2, 3}
+
+
+def test_game_loops_stop_when_the_budget_is_spent(small_model):
+    env = MockCatanEnv(2)
+    spent = Budget(0)
+    rng = np.random.default_rng(0)
+    assert D.generate(env, RandomPolicy(), games=2, seed=0, budget=spent) is None
+    assert self_play(env, RootSearch(small_model, 1), 2, 1.0, rng, spent) is None
+    assert ppo.collect(env, small_model, ppo.League(2), ppo.PPOConfig(), rng, spent) is None
+
+
+def test_mixed_visit_data_concatenates_in_either_order(records):
+    plain = records[np.arange(3)]
+    searched = records[np.arange(3)]
+    searched.visits = searched.obs.mask.astype(np.float32)
+    for parts in ([plain, searched], [searched, plain]):
+        assert D.Dataset.cat(parts).visits is None
+    assert D.Dataset.cat([searched, searched]).visits.shape == (6, A.ACTION_SPACE)
+
+
+def test_the_last_observation_is_indexable(records):
+    np.testing.assert_array_equal(records.obs[-1].vertex, records.obs.vertex[-1:])
 
 
 def test_outcome_targets_are_egocentric():
