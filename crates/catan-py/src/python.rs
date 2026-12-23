@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use catan_core::action::ACTION_SPACE;
 use catan_core::sim::MAX_ACTIONS;
-use catan_nn::{Observation, Output, Scratch};
+use catan_nn::{Arch, Header, Observation, Output, Scratch};
 use catan_obs::{F_E, F_G, F_H, F_V, OBS_SCHEMA};
 use numpy::{
     Element, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
@@ -38,6 +38,36 @@ impl PyNetwork {
     fn new(path: std::path::PathBuf) -> PyResult<PyNetwork> {
         let net = catan_nn::Network::load(path).map_err(value_err)?;
         Ok(PyNetwork { net: Arc::new(net) })
+    }
+
+    /// An untrained checkpoint with small random weights, for smoke tests and
+    /// throughput measurements. `arch` is `"gnn"` or `"mlp"`.
+    #[staticmethod]
+    #[pyo3(signature = (arch = "gnn", *, width = 64, layers = 6, aux_dim = 16, seed = 0))]
+    fn random(arch: &str, width: u32, layers: u32, aux_dim: u32, seed: u64) -> PyResult<PyNetwork> {
+        let arch = match arch {
+            "gnn" => Arch::Gnn,
+            "mlp" => Arch::Mlp,
+            other => return Err(value_err(format!("unknown architecture {other:?}"))),
+        };
+        let header = Header {
+            arch,
+            obs_schema: OBS_SCHEMA,
+            f_hex: F_H as u32,
+            f_vertex: F_V as u32,
+            f_edge: F_E as u32,
+            f_global: F_G as u32,
+            width,
+            layers,
+            aux_dim,
+        };
+        let net = catan_nn::Network::random(header, seed).map_err(value_err)?;
+        Ok(PyNetwork { net: Arc::new(net) })
+    }
+
+    /// Write the checkpoint as a `.ctnn` file.
+    fn save(&self, path: std::path::PathBuf) -> PyResult<()> {
+        std::fs::write(path, self.net.to_bytes()).map_err(value_err)
     }
 
     /// `(obs_schema, f_hex, f_vertex, f_edge, f_global)` from the header.

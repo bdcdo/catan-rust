@@ -1,0 +1,119 @@
+"""Smoke tests of the built extension: `maturin develop --release`, then `pytest`."""
+
+import numpy as np
+import pytest
+
+import catan_py
+
+
+def legal_actions(mask, rng):
+    """One uniformly random legal action per row."""
+    return (rng.random(mask.shape) * mask).argmax(axis=1).astype(np.int64)
+
+
+def test_shapes_and_shared_memory():
+    env = catan_py.VecEnv(8, seed=1)
+    obs, info = env.reset()
+    assert obs["flat"].shape == (8, catan_py.FLAT_DIM)
+    assert obs["hex"].shape == (8, 19, catan_py.F_HEX)
+    assert obs["vertex"].shape == (8, 54, catan_py.F_VERTEX)
+    assert obs["edge"].shape == (8, 72, catan_py.F_EDGE)
+    assert obs["global"].shape == (8, catan_py.F_GLOBAL)
+    assert obs["action_mask"].shape == (8, catan_py.ACTION_SPACE)
+    assert obs["action_mask"].dtype == bool
+    for name in ("hex", "vertex", "edge", "global"):
+        assert np.shares_memory(obs[name], obs["flat"]), name
+    flat = np.concatenate([obs[n].reshape(8, -1) for n in ("hex", "vertex", "edge", "global")], 1)
+    assert np.array_equal(flat, obs["flat"])
+    assert obs["flat"].any()
+    assert info["seat"].shape == (8,)
+    assert info["vps"].shape == info["vp_delta"].shape == (8, 4)
+
+
+def test_step_fills_the_same_arrays_and_episodes_finish():
+    env = catan_py.VecEnv(32, seed=2, opponents=["random", "heuristic", "random"])
+    obs, _ = env.reset()
+    flat, mask = obs["flat"], obs["action_mask"]
+    rng = np.random.default_rng(0)
+    finished = wins = 0
+    for _ in range(3000):
+        obs, reward, done, info = env.step(legal_actions(mask, rng))
+        assert obs["flat"] is flat and obs["action_mask"] is mask
+        assert mask.any(axis=1).all()
+        finished += int(done.sum())
+        wins += int(reward.sum())
+        assert (info["winner"][done] >= 0).all()
+        assert (info["rewards"][done].sum(axis=1) == 1).all()
+        assert (info["rewards"][~done] == 0).all()
+        if finished >= 50:
+            break
+    assert finished >= 50
+    assert 0 <= wins < finished
+
+
+def test_errors():
+    env = catan_py.VecEnv(2)
+    with pytest.raises(RuntimeError):
+        env.step(np.zeros(2, np.int64))
+    obs, _ = env.reset()
+    before = obs["flat"].copy()
+    illegal = (~obs["action_mask"]).argmax(axis=1).astype(np.int64)
+    with pytest.raises(ValueError, match="not legal"):
+        env.step(illegal)
+    assert np.array_equal(before, obs["flat"])
+    with pytest.raises(ValueError):
+        catan_py.VecEnv(2, opponents=["random"])
+    with pytest.raises(ValueError):
+        catan_py.VecEnv(2, seats=["random"] * 4)
+    with pytest.raises(ValueError):
+        catan_py.VecEnv(2, opponents=["minimax", "random", "random"])
+    with pytest.raises(ValueError):
+        catan_py.simulate_batch(["agent"] + ["random"] * 3, 1)
+
+
+def test_self_play_without_auto_reset():
+    env = catan_py.VecEnv(2, seats=["agent"] * 4, shuffle_seats=False, auto_reset=False)
+    obs, info = env.reset(seeds=[5, 6])
+    assert (info["seat"] == 0).all()
+    rng = np.random.default_rng(1)
+    reports = np.zeros(2, int)
+    for _ in range(20000):
+        _, _, done, info = env.step(legal_actions(obs["action_mask"], rng))
+        reports += done
+        if reports.all():
+            break
+    env.step(legal_actions(obs["action_mask"], rng))
+    assert (reports == 1).all()
+    assert (info["seat"] == -1).all()
+    assert (obs["action_mask"].sum(axis=1) == 1).all()
+
+
+def test_checkpoint_opponents_and_forward(tmp_path):
+    net = catan_py.Network.random("gnn", width=16, layers=2, seed=3)
+    path = tmp_path / "net.ctnn"
+    net.save(path)
+    env = catan_py.VecEnv(4, opponents=[str(path), (net, 0.0), "heuristic"])
+    obs, _ = env.reset()
+    rng = np.random.default_rng(2)
+    for _ in range(50):
+        env.step(legal_actions(obs["action_mask"], rng))
+    policy, value, aux = catan_py.Network(path).forward(obs["flat"])
+    assert policy.shape == (4, catan_py.ACTION_SPACE)
+    assert value.shape == (4, 4)
+    assert aux.shape == (4, 16)
+    assert np.isfinite(policy).all()
+    env.set_opponents(["random"] * 3)
+
+    path.write_bytes(path.read_bytes()[:-4])
+    with pytest.raises(ValueError, match="payload"):
+        catan_py.Network(path)
+
+
+def test_simulate_batch():
+    players = ["heuristic", "random", "random", "random"]
+    one = catan_py.simulate_batch(players, 200, seed=4, n_threads=1)
+    many = catan_py.simulate_batch(players, 200, seed=4, n_threads=4)
+    assert one == many
+    assert one["games"] == 200 and one["stalemates"] == 0
+    assert sum(one["player_wins"]) == 200
+    assert one["player_wins"][0] > 150

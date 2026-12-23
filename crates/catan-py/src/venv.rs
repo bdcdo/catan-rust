@@ -244,6 +244,13 @@ impl VecEnv {
         Ok(())
     }
 
+    /// VPs of the game `env` is playing now, which is what its next `vp_delta`
+    /// is measured from. Differs from the outcome's `vps` right after an
+    /// auto-reset.
+    pub fn current_vps(&self, env: usize) -> [u8; N_PLAYERS] {
+        self.envs[env].table.vps()
+    }
+
     pub fn outcome(&self, env: usize) -> &Outcome {
         &self.envs[env].out
     }
