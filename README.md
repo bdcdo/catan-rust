@@ -150,8 +150,15 @@ games/s, the representation is wrong and no additional feature fixes it.
 ```
 crates/catan-core   the engine: tables, state, rules, generation, playout
 crates/catan-cli    driver binary: playout, dump, size  (perf and flamegraph need a real binary)
+crates/catan-obs    what one seat can know: view, card counting, determinization, GNN features
 docs/               design decisions that outlive the code that implements them
 ```
+
+A bot should be written against `catan-obs`, not against `GameState`, which
+holds every seat's cards. `rules::apply_observed` produces the event log,
+`BeliefTracker` counts cards from it, `ObserverView` is what a seat can see,
+`determinize` samples a full state for search and `encode` fills the tensors.
+The engine's `Policy` trait still receives the `GameState` (issue #20).
 
 ## Running
 
