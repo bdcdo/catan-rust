@@ -24,6 +24,7 @@ import torch
 
 from catan_train import data as D
 from catan_train.budget import Budget
+from catan_train.catan_env import CatanEnv
 from catan_train.ctnn import export_ctnn, load_ctnn
 from catan_train.env import MockCatanEnv
 from catan_train.exiter import ExItConfig, RootSearch, train_exit
@@ -40,8 +41,7 @@ ROOT = Path(__file__).resolve().parent
 RECORDS = ROOT / "records"
 RUNS = ROOT.parent / "runs"
 
-# Register catan-py here once it exists.
-ENVS = {"mock": MockCatanEnv}
+ENVS = {"mock": MockCatanEnv, "catan": CatanEnv}
 
 
 def _pick(cls, d: dict):
@@ -79,6 +79,8 @@ def validate_config(config: dict) -> None:
         _check_keys(stage, d, cls, extra)
         if not d.get("share", 0) > 0:
             raise ValueError(f"stage {stage!r} needs a positive share")
+    if "exit" in config["stages"] and not hasattr(ENVS[config["env"]], "clone_game"):
+        raise ValueError(f"env {config['env']!r} has no clone_game, so it cannot run 'exit'")
     total = sum(d["share"] for d in config["stages"].values())
     if total > 1 + 1e-9:
         raise ValueError(f"stage shares sum to {total}")

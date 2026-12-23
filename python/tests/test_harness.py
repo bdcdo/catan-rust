@@ -71,6 +71,12 @@ def test_a_bad_stage_fails_before_training(stage):
         run.validate_config(config)
 
 
+def test_exit_needs_an_env_that_can_be_cloned():
+    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | {"env": "catan"}
+    with pytest.raises(ValueError, match="clone_game"):
+        run.validate_config(config)
+
+
 def test_experiment_writes_an_append_only_record(tmp_path):
     config = {
         "name": "unit",

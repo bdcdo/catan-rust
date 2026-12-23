@@ -1,0 +1,12 @@
+{
+  "name": "t1-catan-baseline",
+  "tier": "T1",
+  "env": "catan",
+  "seed": 1,
+  "baseline": "random",
+  "stages": {
+    "imitation": {"share": 0.3, "num_envs": 64, "teacher_games": 128, "epochs": 20},
+    "ppo": {"share": 0.7, "num_envs": 64, "iterations": 100000}
+  },
+  "eval": {"num_envs": 32, "max_blocks": 256}
+}

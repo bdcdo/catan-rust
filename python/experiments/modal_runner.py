@@ -66,6 +66,8 @@ def run_t3(config: dict, commit: str):
 def main(config: str):
     cfg = json.loads(Path(config).read_text())
     validate_config(cfg)
+    if cfg["env"] != "mock":
+        raise SystemExit("the Modal image does not build catan-py yet")
     inputs = [
         p
         for p in (

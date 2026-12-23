@@ -21,12 +21,16 @@ python -m experiments.run experiments/configs/t1_smoke.json
 ## What is real and what is a stand-in
 
 The board graph, hex/vertex/edge numbering and the 296-action encoding are the
-engine's. The rest of the engine is not wired in yet:
+engine's.
 
-- **Environment.** `MockCatanEnv` is a reduced game (no development cards,
-  discards, longest road or largest army; 5 VP). `catan-py` plugs in by
-  implementing `catan_train.env.SearchableEnv` and registering in
-  `experiments.run.ENVS`. Until then every record is `smoke`.
+- **Environments.** `"env": "catan"` is the engine, through the `catan-py`
+  extension (`catan_train/catan_env.py`); install it first. `"env": "mock"` is
+  `MockCatanEnv`, a reduced game (no development cards, discards, longest road
+  or largest army; 5 VP) for tests without a Rust build. Its records are
+  `smoke`.
+- **Expert Iteration runs on the mock only.** `catan-py` has no `clone_game`
+  that resamples the hidden state, so `exit` waits for native search.
+- **Modal** runs the mock only: its image does not build `catan-py` yet.
 - **Features.** The model defaults to the widths of `catan_obs::encode` (#30,
   schema 1: 19/25/6/190). The mock has its own smaller layout, schema 0, and
   weights trained on it cannot be mistaken for real ones.
