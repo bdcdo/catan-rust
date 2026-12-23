@@ -51,27 +51,32 @@ pub fn settlement_spots(s: &GameState, me: &PlayerState) -> u64 {
 /// theirs on it — the round-one road is incident to the round-one settlement by
 /// construction, and it cannot also touch the new one, since two settlements can
 /// never be adjacent.
+/// Returns `None` for a player with no such settlement, which is not a reachable
+/// state during setup — `SetupRoad` is only ever entered straight after a
+/// settlement went up. It used to say so with `debug_assert!(false, ..)` and
+/// return a `NONE` sentinel, which made two lines here dead in a debug build and
+/// two *different* lines dead in a release build: the sentinel branch could only
+/// run once the assertion had been compiled out. An `Option` states the same
+/// thing in the type, and both arms are then reachable in every build.
 #[inline]
-pub fn setup_pending_vertex(me: &PlayerState) -> u8 {
+pub fn setup_pending_vertex(me: &PlayerState) -> Option<u8> {
     let mut m = me.settlements;
     while m != 0 {
         let v = m.trailing_zeros();
         m &= m - 1;
         if INTERSECTION_EDGE_MASK[v as usize] & me.roads == 0 {
-            return v as u8;
+            return Some(v as u8);
         }
     }
-    debug_assert!(false, "setup road phase with no settlement awaiting a road");
-    NONE
+    None
 }
 
 /// Edges legal for the free setup road: those touching the settlement just
 /// placed and not already built on.
 #[inline]
 pub fn setup_road_spots(s: &GameState, me: &PlayerState) -> u128 {
-    let v = setup_pending_vertex(me);
-    if v == NONE {
-        return 0;
+    match setup_pending_vertex(me) {
+        Some(v) => INTERSECTION_EDGE_MASK[v as usize] & !s.all_roads(),
+        None => 0,
     }
-    INTERSECTION_EDGE_MASK[v as usize] & !s.all_roads()
 }

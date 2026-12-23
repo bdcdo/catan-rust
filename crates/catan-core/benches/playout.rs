@@ -16,8 +16,7 @@ use std::hint::black_box;
 /// right rather than assumed.
 fn actions_in(seed: u64, games: u64) -> u64 {
     let board = Board::standard();
-    let mut policies = RandomPolicy::seats(seed);
-    sim::play_many(seed, games, &board, &mut policies).actions
+    sim::play_many(seed, games, &board, RandomPolicy::seats).actions
 }
 
 fn bench_playout(c: &mut Criterion) {
@@ -33,8 +32,12 @@ fn bench_playout(c: &mut Criterion) {
     g.throughput(Throughput::Elements(actions));
     g.bench_function("random_4p_actions", |b| {
         b.iter(|| {
-            let mut policies = RandomPolicy::seats(SEED);
-            sim::play_many(black_box(SEED), black_box(GAMES), &board, &mut policies)
+            sim::play_many(
+                black_box(SEED),
+                black_box(GAMES),
+                &board,
+                RandomPolicy::seats,
+            )
         })
     });
 
@@ -43,8 +46,12 @@ fn bench_playout(c: &mut Criterion) {
     g.throughput(Throughput::Elements(GAMES));
     g.bench_function("random_4p_games", |b| {
         b.iter(|| {
-            let mut policies = RandomPolicy::seats(SEED);
-            sim::play_many(black_box(SEED), black_box(GAMES), &board, &mut policies)
+            sim::play_many(
+                black_box(SEED),
+                black_box(GAMES),
+                &board,
+                RandomPolicy::seats,
+            )
         })
     });
     g.finish();

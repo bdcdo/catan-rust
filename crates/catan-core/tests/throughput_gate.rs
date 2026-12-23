@@ -34,14 +34,10 @@ fn m2_throughput_gate() {
     let board = Board::standard();
 
     // One untimed pass so the measurement is not paying for cold caches.
-    {
-        let mut warmup = RandomPolicy::seats(SEED);
-        sim::play_many(SEED, 20, &board, &mut warmup);
-    }
+    sim::play_many(SEED, 20, &board, RandomPolicy::seats);
 
-    let mut policies = RandomPolicy::seats(SEED);
     let t0 = std::time::Instant::now();
-    let stats = sim::play_many(SEED, GAMES, &board, &mut policies);
+    let stats = sim::play_many(SEED, GAMES, &board, RandomPolicy::seats);
     let secs = t0.elapsed().as_secs_f64();
 
     let games_per_sec = stats.games as f64 / secs;

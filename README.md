@@ -81,6 +81,10 @@ of competent play that a random bot no longer gets for free.
 Games/s figures recorded before that commit are not comparable to it — the same
 change took `actions/game` from 960.7 to 1180.5. Compare `actions/s`.
 
+`play_many` also builds fresh policies per game (rather than reusing one policy
+array across a batch), so game *i* of a batch is identical to running
+`play_game(seed + i, ..)` on its own.
+
 Full numbers and the profile breakdown are in [PERF.md](PERF.md); the decision
 model itself, and what it may and may not share with Catanatron, is in
 [docs/M3-adapter.md](docs/M3-adapter.md).
@@ -158,7 +162,17 @@ cargo run -p catan-cli --release -- size
 cargo run -p catan-cli --release -- playout --games 10000 --seed 42
 cargo bench -p catan-core
 cargo test --profile bench -- --ignored --nocapture   # the M2 throughput gate
+
+PROPTEST_UNPINNED=1 PROPTEST_CASES=1500 cargo test --release --test proptest_rules
 ```
+
+### Testing
+
+The property tests are **seeded** by default so CI is reproducible (`PROPTEST_UNPINNED=1`
+explores fresh seeds, and `PROPTEST_CASES` scales case counts). `tests/rules_of_catan.rs`
+tracks every rule this engine models against the test that verifies it, and CI runs the
+suite both on the default target and with `-C target-feature=+bmi2` so `_pdep_u64` is
+actually compiled and cross-checked.
 
 Benchmark numbers are only comparable within a single runner class. Do not set
 `target-cpu=native` in `.cargo/config.toml`: it silently invalidates every

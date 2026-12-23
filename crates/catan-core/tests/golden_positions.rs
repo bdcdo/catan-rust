@@ -4,27 +4,19 @@
 //! directly rather than replaying into them, so a failure points at one rule
 //! rather than at a long history.
 
+mod common;
+
 use catan_core::action::*;
 use catan_core::board::{Board, GENERIC_PORT};
 use catan_core::cards::*;
-use catan_core::legal::{LegalActions, flag};
+use catan_core::legal::flag;
 use catan_core::rules;
 use catan_core::state::{GameState, N_PLAYERS, NO_HOLDER, Phase, flags};
 use catan_core::topology::*;
-
-fn fresh() -> (Board, GameState) {
-    let b = Board::standard();
-    let s = GameState::new(1, &b);
-    (b, s)
-}
+use common::*;
 
 /// A state where the turn owner has just thrown the dice on turn 8 — what
 /// [`rules::begin_seven`] is entitled to assume.
-///
-/// `fresh()` leaves the phase in setup with the dice unthrown, and a seven
-/// resolved from there is as unreachable as a `Phase::Discard` whose
-/// `discard_owed` was set by hand. Going through `begin_seven` is only honest if
-/// the state handed to it is reachable too.
 fn after_the_roll() -> (Board, GameState) {
     let (b, mut s) = fresh();
     s.turn = 8;
@@ -34,18 +26,7 @@ fn after_the_roll() -> (Board, GameState) {
     (b, s)
 }
 
-/// Put a settlement down the way `apply` would, so derived fields stay honest.
-fn settle(s: &mut GameState, board: &Board, p: usize, v: u8) {
-    s.current = p as u8;
-    s.phase = Phase::SetupSettlement;
-    let before = s.turn;
-    s.turn = 0; // first round, so no starting resources are handed out
-    rules::apply(s, board, Action::new(K_BUILD_SETTLEMENT, v));
-    s.turn = before;
-}
-
 /// Give `p` a hand and take it out of the bank, so conservation still holds.
-/// Writing `players[p].hand` directly builds a state the engine cannot reach.
 fn deal(s: &mut GameState, p: usize, hand: [u8; N_RESOURCES]) {
     for (r, &n) in hand.iter().enumerate() {
         assert!(s.bank[r] >= n, "the bank cannot cover this fixture");
@@ -55,10 +36,6 @@ fn deal(s: &mut GameState, p: usize, hand: [u8; N_RESOURCES]) {
 }
 
 /// Give up `n` cards, always taking the lowest-indexed resource still held.
-///
-/// Deliberately not the "drain the largest stack" rule the engine used to
-/// apply: which cards go is a policy question now, and the fixtures should not
-/// re-enshrine the old heuristic as if it were one.
 fn discard_n(s: &mut GameState, board: &Board, n: u32) {
     for i in 0..n {
         assert_eq!(s.phase, Phase::Discard, "the phase ended after {i} cards");
@@ -66,15 +43,6 @@ fn discard_n(s: &mut GameState, board: &Board, n: u32) {
         assert!(la.count() > 0, "an over-full hand with nothing to give");
         rules::apply(s, board, la.select(0));
     }
-}
-
-fn road(s: &mut GameState, p: usize, e: u8) {
-    s.players[p].roads |= 1u128 << e;
-    s.players[p].road_ends |= EDGE_END_MASK[e as usize];
-}
-
-fn legal(s: &GameState) -> LegalActions {
-    rules::generate(s)
 }
 
 // ---------------------------------------------------------------------------
@@ -771,30 +739,6 @@ fn a_development_card_cannot_be_played_the_turn_it_is_bought() {
 // ---------------------------------------------------------------------------
 // G3, G7, G12: the award cards and winning
 // ---------------------------------------------------------------------------
-
-/// Walk `n` edges outward from vertex `start`, never revisiting a vertex.
-fn straight_path(start: u8, n: usize) -> Vec<u8> {
-    let mut used = 1u64 << start;
-    let mut out = Vec::new();
-    let mut v = start;
-    'outer: for _ in 0..n {
-        let mut incident = INTERSECTION_EDGE_MASK[v as usize];
-        while incident != 0 {
-            let e = incident.trailing_zeros() as u8;
-            incident &= incident - 1;
-            let (a, c) = EDGE_ENDS[e as usize];
-            let w = if a == v { c } else { a };
-            if used & (1u64 << w) == 0 {
-                out.push(e);
-                used |= 1u64 << w;
-                v = w;
-                continue 'outer;
-            }
-        }
-        break;
-    }
-    out
-}
 
 #[test]
 fn g3_an_enemy_settlement_takes_the_longest_road_card_away() {

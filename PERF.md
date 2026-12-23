@@ -295,6 +295,15 @@ that buys 10x on this Xeon costs several-fold on a machine the flag was chosen
 by. A `#[test]` asserts the two implementations agree on 10 000 random
 `(mask, k)` pairs, so switching between them is safe.
 
+That last sentence was over-stated until the `bmi2` job in `ci.yml` existed.
+`select_bit_u64` is `cfg`-gated, so on a default build *both names in that test
+resolve to the portable loop* — it compared the fallback against itself and could
+not have detected a divergence. No job compiled the `pdep` arm, so neither the one
+`unsafe` block in the crate nor the test that guards it appeared in any binary CI
+produced. There is now a job that builds and tests the whole workspace with
+`-C target-feature=+bmi2`, so the `pdep` path is actually compiled and checked
+against the portable fallback in CI.
+
 Selection is not currently on the critical path at these throughputs, so the
 default build stays portable. Revisit if a profile says otherwise.
 

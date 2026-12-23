@@ -110,10 +110,9 @@ fn cmd_playout(args: &[String]) {
     let games = flag_value(args, "--games", 10_000);
     let seed = flag_value(args, "--seed", 1);
     let board = Board::standard();
-    let mut policies = RandomPolicy::seats(seed);
 
     let t0 = std::time::Instant::now();
-    let stats = sim::play_many(seed, games, &board, &mut policies);
+    let stats = sim::play_many(seed, games, &board, RandomPolicy::seats);
     let secs = t0.elapsed().as_secs_f64();
 
     println!("games          {:>12}", stats.games);

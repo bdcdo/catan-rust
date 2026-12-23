@@ -89,15 +89,23 @@ pub fn draw_weighted<const K: usize>(state: &mut u64, counts: &mut [u8; K]) -> O
         return None;
     }
     let mut pick = below(state, total);
-    for (i, c) in counts.iter_mut().enumerate() {
-        let n = *c as u32;
-        if pick < n {
-            *c -= 1;
-            return Some(i as u8);
-        }
-        pick -= n;
+    // Walk to the slot `pick` falls in. `pick < total` and `total` is the sum, so
+    // this cannot walk off the end — and expressing it as a `while` on that
+    // condition means the function has no fallthrough at all.
+    //
+    // It used to `return` from inside a `for` and close with
+    // `unreachable!("weighted draw fell through a non-empty deck")`. That arm was
+    // correct and it was also a line no input could reach, so nothing could ever
+    // execute it, and "the deck is non-empty" was asserted by a comment rather
+    // than by the shape of the code. Empty slots need no special case: `pick >= 0`
+    // is always true, so the walk steps straight over them.
+    let mut i = 0usize;
+    while pick >= counts[i] as u32 {
+        pick -= counts[i] as u32;
+        i += 1;
     }
-    unreachable!("weighted draw fell through a non-empty deck")
+    counts[i] -= 1;
+    Some(i as u8)
 }
 
 #[cfg(test)]
@@ -150,7 +158,11 @@ mod tests {
                 0,
                 "the accepted region for {n} is not a whole number of residue classes"
             );
-            assert!(zone > 0 && zone <= 1u64 << 32);
+            // Two assertions, not `a && b`: the right half of a conjunction is
+            // only evaluated when the left one holds, so its false case is
+            // unreachable and the operand is a branch nothing can complete.
+            assert!(zone > 0);
+            assert!(zone <= 1u64 << 32);
             // And it discards as little as possible: one more class would not fit.
             assert!(
                 zone + n as u64 > 1u64 << 32,
@@ -158,6 +170,49 @@ mod tests {
             );
         }
         assert_eq!(accept_zone(1), 1u64 << 32, "n = 1 must never reject");
+    }
+
+    /// The rejection actually rejects.
+    ///
+    /// At the values this engine uses — at most a few hundred — the accepted
+    /// region covers all but `n` of the 2^32 outputs, so the retry happens with
+    /// probability about 1e-7 and no test run had ever taken it. Just above 2^31
+    /// the zone is a single multiple of `n`, so half of all draws are thrown away
+    /// and the loop is exercised on essentially every call.
+    #[test]
+    fn the_rejection_loop_retries() {
+        const N: u32 = (1 << 31) + 1;
+        let zone = accept_zone(N);
+        assert_eq!(zone, N as u64, "just one residue class fits");
+
+        // Count how often a raw draw would have been rejected, and check the
+        // reduction still lands in range every time.
+        let mut raw = seed_state(99);
+        let mut rejected = 0;
+        for _ in 0..2_000 {
+            if next_u32(&mut raw) as u64 >= zone {
+                rejected += 1;
+            }
+        }
+        assert!(
+            (600..1400).contains(&rejected),
+            "expected roughly half of 2000 draws to be rejected, got {rejected}"
+        );
+
+        let mut s = seed_state(99);
+        for _ in 0..2_000 {
+            assert!(below_unbiased(&mut s, N) < N);
+        }
+        // The rejected draws are consumed, so the stream has advanced further than
+        // the number of values returned — which is the loop having run.
+        let mut plain = seed_state(99);
+        for _ in 0..2_000 {
+            next_u32(&mut plain);
+        }
+        assert_ne!(
+            s, plain,
+            "no draw was ever rejected, so the retry never executed"
+        );
     }
 
     /// The reason `below` is allowed to be the biased-but-cheap one: at the
@@ -180,14 +235,14 @@ mod tests {
             // Four sigma of a binomial with p = 1/n, plus a floor for small n.
             let tol = 4.0 * expect.sqrt() + 20.0;
             for v in 0..n as usize {
+                let (fast, exact) = (hist_fast[v] as f64, hist_exact[v] as f64);
                 assert!(
-                    (hist_fast[v] as f64 - expect).abs() < tol,
-                    "below({n}) is not uniform at {v}: {} vs {expect:.0}",
-                    hist_fast[v]
+                    (fast - expect).abs() < tol,
+                    "below({n}) is not uniform at {v}: {fast} vs {expect:.0}"
                 );
                 assert!(
-                    (hist_exact[v] as f64 - expect).abs() < tol,
-                    "below_unbiased({n}) is not uniform at {v}"
+                    (exact - expect).abs() < tol,
+                    "below_unbiased({n}) is not uniform at {v}: {exact} vs {expect:.0}"
                 );
             }
         }
