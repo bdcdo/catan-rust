@@ -45,7 +45,7 @@ class ModelConfig:
     aux_dim: int = AUX_DIM
 
     @staticmethod
-    def for_spec(spec: F.ObsSpec, **kwargs) -> "ModelConfig":
+    def for_spec(spec: F.ObsSpec, **kwargs) -> ModelConfig:
         return ModelConfig(
             f_hex=spec.f_hex,
             f_vertex=spec.f_vertex,

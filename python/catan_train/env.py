@@ -9,8 +9,9 @@ low VP target. Strength measured on it says nothing about strength at Catan.
 from __future__ import annotations
 
 import copy
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol, Sequence
+from typing import Protocol
 
 import numpy as np
 
@@ -48,7 +49,7 @@ class EnvProtocol(Protocol):
 
 
 class SearchableEnv(EnvProtocol, Protocol):
-    def clone_game(self, i: int, seed: int) -> "EnvProtocol":
+    def clone_game(self, i: int, seed: int) -> EnvProtocol:
         """A one-game copy of game ``i`` with its chance outcomes reseeded.
 
         An implementation over real Catan must also resample everything the
@@ -334,7 +335,7 @@ class MockCatanEnv:
             out.append(game.result)
         return out
 
-    def clone_game(self, i: int, seed: int) -> "MockCatanEnv":
+    def clone_game(self, i: int, seed: int) -> MockCatanEnv:
         other = copy.copy(self)
         other.num_envs = 1
         other.games = [copy.deepcopy(self.games[i])]

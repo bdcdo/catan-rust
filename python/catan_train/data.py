@@ -58,7 +58,7 @@ class Dataset:
     def __len__(self) -> int:
         return len(self.action)
 
-    def __getitem__(self, i) -> "Dataset":
+    def __getitem__(self, i) -> Dataset:
         return Dataset(
             self.obs[i],
             *(getattr(self, k)[i] for k in _TARGETS),
@@ -66,14 +66,14 @@ class Dataset:
         )
 
     @staticmethod
-    def cat(items: list["Dataset"]) -> "Dataset":
+    def cat(items: list[Dataset]) -> Dataset:
         return Dataset(
             F.Obs.cat([d.obs for d in items]),
             *(np.concatenate([getattr(d, k) for d in items]) for k in _TARGETS),
             None if items[0].visits is None else np.concatenate([d.visits for d in items]),
         )
 
-    def augment(self, k: np.ndarray) -> "Dataset":
+    def augment(self, k: np.ndarray) -> Dataset:
         """Apply D6 symmetry ``k[i]`` to record ``i``."""
         k = np.asarray(k)
         rows = np.arange(len(self))
@@ -90,7 +90,7 @@ class Dataset:
             visits,
         )
 
-    def validate(self) -> "Dataset":
+    def validate(self) -> Dataset:
         rows = np.arange(len(self))
         for name, shape in self.obs.spec().shapes().items():
             got = self.obs.arrays()[name].shape

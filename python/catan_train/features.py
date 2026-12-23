@@ -114,7 +114,7 @@ class Obs:
     schema: int
 
     @staticmethod
-    def zeros(batch: int, spec: ObsSpec) -> "Obs":
+    def zeros(batch: int, spec: ObsSpec) -> Obs:
         arrays = [
             np.zeros((batch, *shape), dtype=bool if key == "mask" else np.float32)
             for key, shape in spec.shapes().items()
@@ -129,27 +129,27 @@ class Obs:
         return ObsSpec(self.schema, *(a[k].shape[-1] for k in OBS_KEYS[:4]))
 
     @staticmethod
-    def from_arrays(d, schema: int) -> "Obs":
+    def from_arrays(d, schema: int) -> Obs:
         arrays = (np.asarray(d[k], dtype=bool if k == "mask" else np.float32) for k in OBS_KEYS)
         return Obs(*arrays, schema=schema)
 
     def __len__(self) -> int:
         return len(self.mask)
 
-    def __getitem__(self, i) -> "Obs":
+    def __getitem__(self, i) -> Obs:
         if isinstance(i, (int, np.integer)):
             i = slice(int(i), int(i) + 1)
         return Obs(*(a[i].copy() for a in self.arrays().values()), schema=self.schema)
 
     @staticmethod
-    def cat(items: list["Obs"]) -> "Obs":
+    def cat(items: list[Obs]) -> Obs:
         if len({o.schema for o in items}) > 1:
             raise ValueError("cannot mix observation schemas")
         dicts = [o.arrays() for o in items]
         arrays = (np.concatenate([d[k] for d in dicts]) for k in OBS_KEYS)
         return Obs(*arrays, schema=items[0].schema)
 
-    def augment(self, k: np.ndarray) -> "Obs":
+    def augment(self, k: np.ndarray) -> Obs:
         """Apply D6 symmetry ``k[b]`` to row ``b``.
 
         Exact when every feature belongs to its node and none encodes an

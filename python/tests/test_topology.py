@@ -13,10 +13,10 @@ GOLDEN = Path(__file__).parents[2] / "crates/catan-core/tests/topology_golden.rs
 @pytest.mark.skipif(not GOLDEN.exists(), reason="engine sources not present")
 def test_numbering_matches_the_engine_snapshot():
     src = GOLDEN.read_text()
-    hexes = re.search(r"GOLDEN_HEX_INTERSECTIONS.*?= \[(.*?)\];", src, re.S)[1]
+    hexes = re.search(r"GOLDEN_HEX_INTERSECTIONS.*?= \[(.*?)\];", src, re.DOTALL)[1]
     masks = [int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]+", hexes)]
     assert masks == [sum(1 << v for v in vs) for vs in topo.HEX_VERTICES]
-    ends = re.search(r"GOLDEN_EDGE_ENDS.*?= \[(.*?)\];", src, re.S)[1]
+    ends = re.search(r"GOLDEN_EDGE_ENDS.*?= \[(.*?)\];", src, re.DOTALL)[1]
     pairs = [(int(a), int(b)) for a, b in re.findall(r"\(\s*(\d+),\s*(\d+)\)", ends)]
     assert pairs == topo.EDGE_ENDS
 
