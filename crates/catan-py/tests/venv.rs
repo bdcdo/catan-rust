@@ -99,8 +99,8 @@ fn episodes_end_reset_and_account_for_every_point() {
         run.step();
         for (i, o) in run.outcomes().into_iter().enumerate() {
             assert_eq!(o.acted_seat, waiting[i].seat);
-            for p in 0..4 {
-                points[i][p] += i32::from(o.vp_delta[p]);
+            for (total, delta) in points[i].iter_mut().zip(o.vp_delta) {
+                *total += i32::from(delta);
             }
             assert_eq!(points[i], o.vps.map(i32::from), "vp_delta lost points");
             // The waiting seat is always the lineup's agent.
