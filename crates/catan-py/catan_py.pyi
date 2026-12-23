@@ -1,0 +1,131 @@
+"""Batched Catan environment and parallel playouts, in Rust.
+
+Action indices are `catan_obs`'s: cumulative kind offsets, with the steal block
+relative to the acting seat (`291 + (victim - me) % 4`). Observations are
+egocentric, `(me, +1, +2, +3)`. Everything in `info` is by absolute seat.
+"""
+
+from os import PathLike
+from typing import Any, Sequence
+
+import numpy as np
+from numpy.typing import NDArray
+
+ACTION_SPACE: int
+OBS_SCHEMA: int
+F_HEX: int
+F_VERTEX: int
+F_EDGE: int
+F_GLOBAL: int
+FLAT_DIM: int
+
+# "agent" | "random" | "heuristic" | a .ctnn path | Network | (path or Network, temperature)
+Player = Any
+
+class Network:
+    """A `.ctnn` checkpoint run by the Rust forward pass."""
+
+    def __init__(self, path: str | PathLike[str]) -> None: ...
+    @staticmethod
+    def random(
+        arch: str = "gnn",
+        *,
+        width: int = 64,
+        layers: int = 6,
+        aux_dim: int = 16,
+        seed: int = 0,
+    ) -> "Network": ...
+    def save(self, path: str | PathLike[str]) -> None: ...
+    def dims(self) -> tuple[int, int, int, int, int]:
+        """(obs_schema, f_hex, f_vertex, f_edge, f_global)."""
+    def forward(
+        self, flat: NDArray[np.float32]
+    ) -> tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float32]]:
+        """Unmasked (policy [B, 296], value [B, 4], aux [B, A]) logits."""
+
+class VecEnv:
+    """`num_envs` games stepped together on a rayon pool.
+
+    `board`: "shuffled" (resources and ports), "random_spiral" (also where the
+    number spiral starts and which way it runs), "random_tokens" (the numbers
+    too, no adjacent 6/8) or "standard" (one fixed board).
+
+    Every `step` applies one agent action per env, then plays forced moves and
+    all other seats in Rust until each env has another agent decision.
+
+    The arrays returned are owned by the env and overwritten by the next
+    `reset` or `step`: copy what you keep, and do not read them from another
+    thread while a call is running.
+
+    `obs`: "flat" [N, FLAT_DIM] float32; "hex", "vertex", "edge", "global"
+    are views into it; "action_mask" [N, 296] bool.
+
+    `info`: "seat" [N] int8 (absolute seat now to act), "player" [N] int8 (the
+    lineup index at that seat: which of your policies to ask), "acted_seat" [N] int8,
+    "rewards" [N, 4] float32 (1 for the winner), "truncated" [N] bool,
+    "winner" [N] int8, "vps" [N, 4] uint8, "vp_delta" [N, 4] int8, "players"
+    [N, 4] uint8 (index into the lineup at each seat). After a `done`, all but
+    "seat" and "player" describe the game that just ended. "vps" counts hidden
+    victory-point cards: a training signal, not a policy input. The "vp_delta"
+    returned by `step` over one game adds up to its final "vps".
+    """
+
+    num_envs: int
+    obs: dict[str, NDArray[Any]]
+    info: dict[str, NDArray[Any]]
+
+    def __init__(
+        self,
+        num_envs: int,
+        seed: int = 0,
+        opponents: Sequence[Player] | None = None,
+        *,
+        seats: Sequence[Player] | None = None,
+        shuffle_seats: bool = True,
+        auto_reset: bool = True,
+        board: str = "shuffled",
+        best_rate_only: bool = False,
+        max_actions: int = 100_000,
+        n_threads: int | None = None,
+    ) -> None:
+        """One agent and three `opponents` (default random), or all four `seats`."""
+    def reset(
+        self, seeds: Sequence[int] | None = None
+    ) -> tuple[dict[str, NDArray[Any]], dict[str, NDArray[Any]]]:
+        """(obs, info). `seeds`, one per env, replays particular games."""
+    def step(
+        self, actions: NDArray[np.int64]
+    ) -> tuple[
+        dict[str, NDArray[Any]],
+        NDArray[np.float32],
+        NDArray[np.bool_],
+        dict[str, NDArray[Any]],
+    ]:
+        """(obs, reward, done, info). `reward` is 1 when the action's seat won.
+
+        An illegal action raises ValueError before any env moves.
+        """
+    def set_opponents(
+        self,
+        opponents: Sequence[Player] | None = None,
+        *,
+        seats: Sequence[Player] | None = None,
+    ) -> None:
+        """Change the lineup; each env picks it up at its next game."""
+
+def simulate_batch(
+    players: Sequence[Player],
+    n_games: int,
+    seed: int = 0,
+    n_threads: int | None = None,
+    *,
+    rotate_seats: bool = True,
+    board: str = "shuffled",
+    max_actions: int = 100_000,
+) -> dict[str, Any]:
+    """Play whole games in Rust.
+
+    Keys: games, decisions, actions, turns, stalemates, winners (by seat),
+    player_wins (by position in `players`), vp_hist, phase_decisions,
+    phase_actions.
+    """

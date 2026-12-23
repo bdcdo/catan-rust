@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/catan-core", "crates/catan-cli", "crates/catan-obs"]
+members = [
+    "crates/catan-core",
+    "crates/catan-cli",
+    "crates/catan-nn",
+    "crates/catan-obs",
+    "crates/catan-py",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +16,7 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 catan-core = { path = "crates/catan-core" }
+catan-nn = { path = "crates/catan-nn" }
 catan-obs = { path = "crates/catan-obs" }
 
 # ---------------------------------------------------------------------------

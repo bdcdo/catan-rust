@@ -1,0 +1,10 @@
+[package]
+name = "catan-nn"
+description = "Pure-Rust inference for the Catan policy/value networks (.ctnn weights)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+catan-core.workspace = true
