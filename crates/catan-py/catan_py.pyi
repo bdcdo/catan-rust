@@ -46,6 +46,10 @@ class Network:
 class VecEnv:
     """`num_envs` games stepped together on a rayon pool.
 
+    `board`: "shuffled" (resources and ports), "random_spiral" (also where the
+    number spiral starts and which way it runs), "random_tokens" (the numbers
+    too, no adjacent 6/8) or "standard" (one fixed board).
+
     Every `step` applies one agent action per env, then plays forced moves and
     all other seats in Rust until each env has another agent decision.
 

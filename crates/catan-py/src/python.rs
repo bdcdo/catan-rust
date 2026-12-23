@@ -206,10 +206,13 @@ fn lineup_from(
 fn parse_settings(board: &str, best_rate_only: bool, max_actions: u32) -> PyResult<Settings> {
     let board = match board {
         "shuffled" => BoardMode::Shuffled,
+        "random_spiral" => BoardMode::RandomSpiral,
+        "random_tokens" => BoardMode::RandomTokens,
         "standard" => BoardMode::Standard,
         other => {
             return Err(value_err(format!(
-                "board must be \"shuffled\" or \"standard\", not {other:?}"
+                "board must be shuffled, random_spiral, random_tokens or standard, \
+                 not {other:?}"
             )));
         }
     };

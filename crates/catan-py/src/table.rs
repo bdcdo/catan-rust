@@ -61,8 +61,13 @@ pub fn check_network(net: &Network) -> Result<(), String> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoardMode {
-    /// A different board every game.
+    /// A different board every game, [`Board::shuffled`]: resources and ports
+    /// permuted, number tokens in their printed order.
     Shuffled,
+    /// [`Board::random_spiral`]: the spiral's corner and direction vary too.
+    RandomSpiral,
+    /// [`Board::random_tokens`]: the number tokens are shuffled as well.
+    RandomTokens,
     /// [`Board::standard`], for comparisons with the engine's own playouts.
     Standard,
 }
@@ -184,9 +189,12 @@ fn pick(logits: &[f32], mask: &[f32], temperature: f32, state: &mut u64) -> usiz
 impl Table {
     /// `players[s]` is the lineup index sitting at absolute seat `s`.
     pub fn new(seed: u64, lineup: &Lineup, players: [u8; N_PLAYERS], settings: &Settings) -> Table {
+        // Not `seed` itself: the dice stream starts there.
+        let board_seed = mix(seed, 1);
         let board = match settings.board {
-            // Not `seed` itself: the dice stream starts there.
-            BoardMode::Shuffled => Board::shuffled(mix(seed, 1)),
+            BoardMode::Shuffled => Board::shuffled(board_seed),
+            BoardMode::RandomSpiral => Board::random_spiral(board_seed),
+            BoardMode::RandomTokens => Board::random_tokens(board_seed),
             BoardMode::Standard => Board::standard(),
         };
         let state = GameState::new(seed, &board);

@@ -109,6 +109,19 @@ def test_checkpoint_opponents_and_forward(tmp_path):
         catan_py.Network(path)
 
 
+def test_every_board_mode_deals_its_own_boards():
+    seen = []
+    for board in ("standard", "shuffled", "random_spiral", "random_tokens"):
+        env = catan_py.VecEnv(4, board=board, shuffle_seats=False)
+        obs, _ = env.reset(seeds=[1, 2, 3, 4])
+        seen.append(obs["hex"].copy())
+    for i, a in enumerate(seen):
+        for b in seen[i + 1 :]:
+            assert not np.array_equal(a, b)
+    with pytest.raises(ValueError):
+        catan_py.VecEnv(1, board="flat_earth")
+
+
 def test_simulate_batch():
     players = ["heuristic", "random", "random", "random"]
     one = catan_py.simulate_batch(players, 200, seed=4, n_threads=1)

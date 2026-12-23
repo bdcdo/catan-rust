@@ -186,7 +186,8 @@ catan_py.simulate_batch(["a.ctnn", "b.ctnn", "heuristic", "random"], 10_000, see
 
 The boundary is crossed once per batch of decisions, with the GIL released
 inside. `catan_py.pyi` documents every array. Games finish and restart on their
-own, on a freshly shuffled board with the lineup dealt to new seats.
+own, on a freshly shuffled board with the lineup dealt to new seats. For
+training, `board="random_tokens"` also shuffles the number tokens.
 
 `crates/catan-py/bench.py`, on a shared 4-vCPU AMD EPYC VM:
 
