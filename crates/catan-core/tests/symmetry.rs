@@ -92,7 +92,7 @@ fn the_symmetries_form_the_dihedral_group() {
 }
 
 #[test]
-fn a_quarter_of_the_way_round_moves_what_it_should() {
+fn a_sixth_of_a_turn_and_a_mirror_move_what_they_should() {
     // Pin the orientation the module documents. Hex 0 is top left; turned 60°
     // counter-clockwise it is the left corner, and mirrored it is top right.
     assert_eq!(HEX_PERM[1][0], 7);

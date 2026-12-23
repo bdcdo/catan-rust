@@ -86,18 +86,6 @@ impl Board {
         hex_number: [u8; N_HEXES],
         port_kind: [u8; N_PORTS],
     ) -> Board {
-        Board::with_ports_at(hex_resource, hex_number, PORT_EDGES, port_kind)
-    }
-
-    /// [`new`](Board::new) with the port positions chosen too: `port_kind[i]`
-    /// sits on `port_edges[i]`. The edges must be coastal and share no corner,
-    /// which any symmetry of [`PORT_EDGES`] satisfies.
-    pub(crate) fn with_ports_at(
-        hex_resource: [u8; N_HEXES],
-        hex_number: [u8; N_HEXES],
-        port_edges: [u8; N_PORTS],
-        port_kind: [u8; N_PORTS],
-    ) -> Board {
         let mut desert = NONE;
         for (h, &r) in hex_resource.iter().enumerate() {
             if r == DESERT {
@@ -124,22 +112,13 @@ impl Board {
             *slot += 1;
         }
 
-        // A mirrored frame runs the other way round the coast, so put the
-        // ports back in coastline order.
-        let mut ports: [(u8, u8); N_PORTS] =
-            core::array::from_fn(|p| (port_edges[p], port_kind[p]));
-        ports.sort_by_key(|&(e, _)| COASTLINE.iter().position(|&c| c == e));
-        let port_edges = ports.map(|(e, _)| e);
-        let port_kind = ports.map(|(_, k)| k);
-
         // No two ports may share an intersection — that is what makes the masks
-        // disjoint. It is a compile-time assertion over `PORT_INTERSECTIONS` in
-        // `topology`, and a symmetry of the board preserves it. Here we only
-        // fold them by kind.
+        // disjoint, and it is already a compile-time assertion over
+        // `PORT_INTERSECTIONS` in `topology`. Here we only fold them by kind.
         let mut port_masks = [0u64; N_PORT_KINDS];
-        for (e, kind) in ports {
+        for (p, &kind) in port_kind.iter().enumerate() {
             assert!((kind as usize) < N_PORT_KINDS, "invalid port kind {kind}");
-            port_masks[kind as usize] |= EDGE_END_MASK[e as usize];
+            port_masks[kind as usize] |= PORT_INTERSECTIONS[p];
         }
 
         Board {
@@ -149,7 +128,7 @@ impl Board {
             roll_hexes,
             roll_len,
             port_kind,
-            port_edges,
+            port_edges: PORT_EDGES,
             port_masks,
         }
     }
@@ -171,11 +150,7 @@ impl Board {
     /// gate: those need positions that stay comparable between runs, and
     /// PERF.md means nothing if the board moves under it.
     pub fn shuffled(seed: u64) -> Board {
-        let mut rng = crate::rng::seed_state(seed);
-        let mut bag = RESOURCE_BAG;
-        shuffle(&mut rng, &mut bag);
-        let mut ports = STANDARD_PORT_KINDS;
-        shuffle(&mut rng, &mut ports);
+        let (_, bag, ports) = shuffled_bags(seed);
         Board::from_spiral_with_ports(bag, ports)
     }
 
@@ -183,11 +158,7 @@ impl Board {
     /// random one of the six corners and run in a random direction — the twelve
     /// images of [`SPIRAL`] under the board's symmetries.
     pub fn random_spiral(seed: u64) -> Board {
-        let mut rng = crate::rng::seed_state(seed);
-        let mut bag = RESOURCE_BAG;
-        shuffle(&mut rng, &mut bag);
-        let mut ports = STANDARD_PORT_KINDS;
-        shuffle(&mut rng, &mut ports);
+        let (mut rng, bag, ports) = shuffled_bags(seed);
         let sym = crate::rng::below_unbiased(&mut rng, N_SYMMETRIES as u32) as usize;
         let spiral = SPIRAL.map(|h| HEX_PERM[sym][h as usize]);
         Board::lay_along(&spiral, bag, ports)
@@ -199,19 +170,12 @@ impl Board {
     /// Tokens are reshuffled until the rule holds, which picks uniformly among
     /// the legal layouts. This runs once per board, so the retries are free.
     pub fn random_tokens(seed: u64) -> Board {
-        let mut rng = crate::rng::seed_state(seed);
-        let mut bag = RESOURCE_BAG;
-        shuffle(&mut rng, &mut bag);
-        let mut ports = STANDARD_PORT_KINDS;
-        shuffle(&mut rng, &mut ports);
+        let (mut rng, bag, ports) = shuffled_bags(seed);
+        let reading_order: [u8; N_HEXES] = core::array::from_fn(|h| h as u8);
         let mut tokens = TOKEN_ORDER;
         loop {
             shuffle(&mut rng, &mut tokens);
-            let mut next = tokens.iter();
-            let numbers = bag.map(|r| match r {
-                DESERT => 0,
-                _ => *next.next().expect("one token per producing hex"),
-            });
+            let numbers = tokens_along(&reading_order, &bag, &tokens);
             if !red_numbers_touch(&numbers) {
                 return Board::new(bag, numbers, ports);
             }
@@ -234,18 +198,39 @@ impl Board {
         for (i, &h) in spiral.iter().enumerate() {
             hex_resource[h as usize] = bag[i];
         }
-        let mut hex_number = [0u8; N_HEXES];
-        let mut t = 0;
-        for &h in spiral.iter() {
-            if hex_resource[h as usize] == DESERT {
-                continue;
-            }
-            hex_number[h as usize] = TOKEN_ORDER[t];
-            t += 1;
-        }
-        assert_eq!(t, TOKEN_ORDER.len());
+        let hex_number = tokens_along(spiral, &hex_resource, &TOKEN_ORDER);
         Board::new(hex_resource, hex_number, port_kind)
     }
+}
+
+/// The resource bag and the port kinds shuffled for `seed`, and the generator
+/// for whatever else the board draws.
+fn shuffled_bags(seed: u64) -> (u64, [u8; N_HEXES], [u8; N_PORTS]) {
+    let mut rng = crate::rng::seed_state(seed);
+    let mut bag = RESOURCE_BAG;
+    shuffle(&mut rng, &mut bag);
+    let mut ports = STANDARD_PORT_KINDS;
+    shuffle(&mut rng, &mut ports);
+    (rng, bag, ports)
+}
+
+/// Lay `tokens` on the hexes in `order`, skipping the desert.
+fn tokens_along(
+    order: &[u8; N_HEXES],
+    hex_resource: &[u8; N_HEXES],
+    tokens: &[u8; 18],
+) -> [u8; N_HEXES] {
+    let mut hex_number = [0u8; N_HEXES];
+    let mut t = 0;
+    for &h in order {
+        if hex_resource[h as usize] == DESERT {
+            continue;
+        }
+        hex_number[h as usize] = tokens[t];
+        t += 1;
+    }
+    assert_eq!(t, tokens.len());
+    hex_number
 }
 
 fn red_numbers_touch(numbers: &[u8; N_HEXES]) -> bool {

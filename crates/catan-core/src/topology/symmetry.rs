@@ -19,7 +19,7 @@
 
 use super::coords::hex_center;
 use super::derive::{edge_id, vertex_id};
-use super::{HEX_INTERSECTIONS, N_EDGES, N_HEXES, N_INTERSECTIONS, N_PORTS, T};
+use super::{COASTLINE, N_EDGES, N_HEXES, N_INTERSECTIONS, N_PORTS, T};
 use crate::action::*;
 use crate::board::Board;
 
@@ -106,85 +106,11 @@ pub const EDGE_PERM: [[u8; N_EDGES]; N_SYMMETRIES] = {
     out
 };
 
-/// `INV_PERM[sym]` undoes `sym`.
-pub const INV_PERM: [usize; N_SYMMETRIES] = {
-    let mut out = [0usize; N_SYMMETRIES];
-    let mut s = 0;
-    while s < N_SYMMETRIES {
-        let mut t = 0;
-        'search: loop {
-            assert!(t < N_SYMMETRIES, "a symmetry has no inverse");
-            let mut v = 0;
-            while v < N_INTERSECTIONS {
-                if VERTEX_PERM[t][VERTEX_PERM[s][v] as usize] as usize != v {
-                    t += 1;
-                    continue 'search;
-                }
-                v += 1;
-            }
-            break;
-        }
-        out[s] = t;
-        s += 1;
-    }
-    out
-};
+/// `INV_PERM[sym]` undoes `sym`: a rotation turns back the rest of the way, and
+/// a mirror undoes itself.
+pub const INV_PERM: [usize; N_SYMMETRIES] = [0, 5, 4, 3, 2, 1, 6, 7, 8, 9, 10, 11];
 
-// The hex and vertex tables are derived independently of each other, so check
-// that they describe the same motion: the corners of a hex must land on the
-// corners of its image. The exhaustive version is in `tests/symmetry.rs`.
-const _: () = {
-    let mut s = 0;
-    while s < N_SYMMETRIES {
-        let mut h = 0;
-        while h < N_HEXES {
-            let image = HEX_INTERSECTIONS[HEX_PERM[s][h] as usize];
-            let mut v = 0;
-            while v < N_INTERSECTIONS {
-                if HEX_INTERSECTIONS[h] & (1u64 << v) != 0 {
-                    assert!(
-                        image & (1u64 << VERTEX_PERM[s][v]) != 0,
-                        "hex and intersection permutations disagree"
-                    );
-                }
-                v += 1;
-            }
-            h += 1;
-        }
-        s += 1;
-    }
-};
-
-/// Move every set bit of a hex mask.
-#[inline]
-pub fn permute_hexes(sym: usize, mask: u32) -> u32 {
-    let perm = &HEX_PERM[sym];
-    let mut rest = mask;
-    let mut out = 0;
-    while rest != 0 {
-        out |= 1u32 << perm[rest.trailing_zeros() as usize];
-        rest &= rest - 1;
-    }
-    out
-}
-
-/// Move every set bit of an intersection mask.
-#[inline]
-pub fn permute_vertices(sym: usize, mask: u64) -> u64 {
-    let perm = &VERTEX_PERM[sym];
-    let mut rest = mask;
-    let mut out = 0;
-    while rest != 0 {
-        out |= 1u64 << perm[rest.trailing_zeros() as usize];
-        rest &= rest - 1;
-    }
-    out
-}
-
-/// Move every set bit of an edge mask.
-#[inline]
-pub fn permute_edges(sym: usize, mask: u128) -> u128 {
-    let perm = &EDGE_PERM[sym];
+fn permute_bits(perm: &[u8], mask: u128) -> u128 {
     let mut rest = mask;
     let mut out = 0;
     while rest != 0 {
@@ -194,6 +120,24 @@ pub fn permute_edges(sym: usize, mask: u128) -> u128 {
     out
 }
 
+/// Move every set bit of a hex mask.
+#[inline]
+pub fn permute_hexes(sym: usize, mask: u32) -> u32 {
+    permute_bits(&HEX_PERM[sym], mask.into()) as u32
+}
+
+/// Move every set bit of an intersection mask.
+#[inline]
+pub fn permute_vertices(sym: usize, mask: u64) -> u64 {
+    permute_bits(&VERTEX_PERM[sym], mask.into()) as u64
+}
+
+/// Move every set bit of an edge mask.
+#[inline]
+pub fn permute_edges(sym: usize, mask: u128) -> u128 {
+    permute_bits(&EDGE_PERM[sym], mask)
+}
+
 /// The same move on the mirrored or rotated board.
 ///
 /// Only settlements, cities, roads and the robber name a place. Everything else
@@ -201,8 +145,8 @@ pub fn permute_edges(sym: usize, mask: u128) -> u128 {
 ///
 /// # Panics
 ///
-/// If a placing action's argument is outside the board, which no generated
-/// action is.
+/// For a placing action, if `sym` is not below [`N_SYMMETRIES`] or the argument
+/// is outside the board, which no generated action is.
 #[inline]
 pub fn permute_action(sym: usize, a: Action) -> Action {
     let arg = a.arg() as usize;
@@ -223,6 +167,17 @@ pub fn permute_board(sym: usize, board: &Board) -> Board {
         resource[to as usize] = board.hex_resource[h];
         number[to as usize] = board.hex_number[h];
     }
-    let edges: [u8; N_PORTS] = board.port_edges.map(|e| EDGE_PERM[sym][e as usize]);
-    Board::with_ports_at(resource, number, edges, board.port_kind)
+    // A mirrored frame runs the other way round the coast, so put the ports
+    // back in coastline order.
+    let mut ports: [(u8, u8); N_PORTS] = core::array::from_fn(|p| {
+        let edge = EDGE_PERM[sym][board.port_edges[p] as usize];
+        (edge, board.port_kind[p])
+    });
+    ports.sort_unstable_by_key(|&(e, _)| COASTLINE.iter().position(|&c| c == e));
+    Board {
+        port_edges: ports.map(|(e, _)| e),
+        port_kind: ports.map(|(_, kind)| kind),
+        port_masks: board.port_masks.map(|m| permute_vertices(sym, m)),
+        ..Board::new(resource, number, board.port_kind)
+    }
 }

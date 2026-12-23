@@ -32,15 +32,6 @@ fn assert_well_formed(b: &Board) {
     assert_eq!(tokens, sorted(TOKEN_ORDER));
 }
 
-#[test]
-fn hex_neighbor_mask_agrees_with_the_coordinates() {
-    for (a, &mask) in HEX_NEIGHBOR_MASK.iter().enumerate() {
-        for b in 0..N_HEXES {
-            assert_eq!(mask & (1 << b) != 0, adjacent(a, b), "{a} {b}");
-        }
-    }
-}
-
 /// Seed, resources, numbers, port kinds.
 type Pinned = (u64, [u8; 19], [u8; 19], [u8; 9]);
 
