@@ -22,6 +22,9 @@ pub struct Evaluation {
     pub priors: Vec<f32>,
     /// Each seat's probability of winning. All four, summing to one: this is a
     /// four-player game and no seat's value is the negation of another's.
+    ///
+    /// Indexed by **absolute** seat, not relative to the viewer: a network that
+    /// answers in `(me, +1, +2, +3)` order has to be rotated to fit.
     pub value: [f32; N_PLAYERS],
 }
 
