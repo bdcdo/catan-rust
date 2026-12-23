@@ -7,6 +7,7 @@
 
 pub mod coords;
 pub mod derive;
+pub mod symmetry;
 
 pub use derive::{N_COASTAL, N_EDGES, N_HEXES, N_INTERSECTIONS, N_PORTS, NONE, Tables};
 
@@ -28,6 +29,23 @@ pub const INTERSECTION_EDGE_MASK: [u128; N_INTERSECTIONS] = T.intersection_edge_
 pub const EDGE_ENDS: [(u8, u8); N_EDGES] = T.edge_ends;
 pub const EDGE_END_MASK: [u64; N_EDGES] = T.edge_end_mask;
 pub const BOUNDARY_EDGES: u128 = T.boundary_edges;
+
+/// Hexes sharing a side with each hex, i.e. exactly two corners.
+pub const HEX_NEIGHBOR_MASK: [u32; N_HEXES] = {
+    let mut out = [0u32; N_HEXES];
+    let mut a = 0;
+    while a < N_HEXES {
+        let mut b = 0;
+        while b < N_HEXES {
+            if (HEX_INTERSECTIONS[a] & HEX_INTERSECTIONS[b]).count_ones() == 2 {
+                out[a] |= 1 << b;
+            }
+            b += 1;
+        }
+        a += 1;
+    }
+    out
+};
 
 /// Edges sharing an endpoint with `e`, excluding `e` itself. See
 /// [`derive::edge_adjacent`] for why this is a `const fn` and not a table.
