@@ -33,15 +33,18 @@ KINDS: tuple[tuple[str, int], ...] = (
     ("skip", 1),
 )
 
-OFFSET: dict[str, int] = {}
-SLICE: dict[str, slice] = {}
-_n = 0
-for _name, _arity in KINDS:
-    OFFSET[_name] = _n
-    SLICE[_name] = slice(_n, _n + _arity)
-    _n += _arity
 
-ACTION_SPACE = _n
+def layout(fields) -> tuple[dict[str, slice], int]:
+    """Consecutive slices for ``(name, width)`` pairs, and their total width."""
+    out, n = {}, 0
+    for name, width in fields:
+        out[name] = slice(n, n + width)
+        n += width
+    return out, n
+
+
+SLICE, ACTION_SPACE = layout(KINDS)
+OFFSET = {name: s.start for name, s in SLICE.items()}
 assert ACTION_SPACE == 296
 
 # Everything after the four board-shaped kinds comes from the global stream.

@@ -83,18 +83,10 @@ GLOBAL_FIELDS = (
 )
 
 
-def _slices(fields) -> tuple[dict[str, slice], int]:
-    out, n = {}, 0
-    for name, width in fields:
-        out[name] = slice(n, n + width)
-        n += width
-    return out, n
-
-
-HEX, F_HEX = _slices(HEX_FIELDS)
-VERTEX, F_VERTEX = _slices(VERTEX_FIELDS)
-EDGE, F_EDGE = _slices(EDGE_FIELDS)
-GLOBAL, F_GLOBAL = _slices(GLOBAL_FIELDS)
+HEX, F_HEX = A.layout(HEX_FIELDS)
+VERTEX, F_VERTEX = A.layout(VERTEX_FIELDS)
+EDGE, F_EDGE = A.layout(EDGE_FIELDS)
+GLOBAL, F_GLOBAL = A.layout(GLOBAL_FIELDS)
 
 MOCK_OBS = ObsSpec(schema=0, f_hex=F_HEX, f_vertex=F_VERTEX, f_edge=F_EDGE, f_global=F_GLOBAL)
 
@@ -137,9 +129,10 @@ class Obs:
         return len(self.mask)
 
     def __getitem__(self, i) -> Obs:
+        """Rows, as numpy indexes them, except that an integer keeps the batch axis."""
         if isinstance(i, (int, np.integer)):
-            i = slice(int(i), int(i) + 1 or None)
-        return Obs(*(a[i].copy() for a in self.arrays().values()), schema=self.schema)
+            i = [int(i)]
+        return Obs(*(a[i] for a in self.arrays().values()), schema=self.schema)
 
     @staticmethod
     def cat(items: list[Obs]) -> Obs:

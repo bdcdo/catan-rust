@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from catan_train.env import EnvProtocol
+from catan_train.env import EnvProtocol, play_round
 from catan_train.policy import Policy
 
 from .sprt import SPRT, summarize
+
+DEFAULT_SPRT = SPRT()
 
 
 def play_block(
@@ -21,24 +23,16 @@ def play_block(
     score = np.zeros(env.num_envs)
     truncated = np.zeros(env.num_envs, np.int64)
     for candidate_seat in range(4):
-        env.reset(board_seeds)
-        results = [None] * env.num_envs
-        while any(r is None for r in results):
-            obs, seats = env.observe()
-            actions = obs.mask.argmax(-1)
-            for policy, mine in ((candidate, True), (baseline, False)):
-                rows = np.array(
-                    [
-                        i
-                        for i in range(env.num_envs)
-                        if results[i] is None and (seats[i] == candidate_seat) == mine
-                    ]
-                )
-                if len(rows):
-                    actions[rows] = policy.act(obs[rows], rng)
-            for i, result in enumerate(env.step(actions)):
-                if result is not None:
-                    results[i] = result
+
+        def act(obs, seats, rows, seat=candidate_seat):
+            mine = seats[rows] == seat
+            actions = np.zeros(len(rows), np.int64)
+            for policy, chosen in ((candidate, mine), (baseline, ~mine)):
+                if chosen.any():
+                    actions[chosen] = policy.act(obs[rows[chosen]], rng)
+            return actions
+
+        results = play_round(env, board_seeds, act)
         for i, result in enumerate(results):
             if result.winner < 0:
                 truncated[i] += 1
@@ -52,7 +46,7 @@ def evaluate(
     env: EnvProtocol,
     candidate: Policy,
     baseline: Policy,
-    sprt: SPRT = SPRT(),
+    sprt: SPRT = DEFAULT_SPRT,
     max_blocks: int = 512,
     seed: int = 0,
 ) -> dict:

@@ -40,8 +40,8 @@ def test_illegal_actions_have_zero_probability(records, small_model):
     mask = torch.from_numpy(records.obs.mask)
     assert (probs[~mask] == 0).all()
     torch.testing.assert_close(probs.sum(-1), torch.ones(len(records)))
-    greedy = NetworkPolicy(small_model, greedy=True).act(records.obs, np.random.default_rng(0))
-    assert records.obs.mask[np.arange(len(records)), greedy].all()
+    sampled = NetworkPolicy(small_model).act(records.obs, np.random.default_rng(0))
+    assert records.obs.mask[np.arange(len(records)), sampled].all()
 
 
 def test_sampling_never_picks_a_zero_weight():

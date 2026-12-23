@@ -5,18 +5,21 @@ from __future__ import annotations
 import torch
 import torch.nn.functional as tf
 
+from .data import Dataset
 from .model import ModelOutput
 
 
-def outcome_losses(
-    out: ModelOutput, winner: torch.Tensor, placement: torch.Tensor, vps: torch.Tensor
-) -> tuple[torch.Tensor, torch.Tensor]:
+def outcome_losses(out: ModelOutput, batch: Dataset) -> tuple[torch.Tensor, torch.Tensor]:
     """``(value, auxiliary)``.
 
     Value is the cross-entropy of the four-seat win distribution against who
     won. Truncated games (``winner == -1``) have no winner and no placement, so
     only their VP totals train.
     """
+    device = out.value_logits.device
+    winner, placement, vps = (
+        torch.from_numpy(x).to(device) for x in (batch.winner, batch.placement, batch.vps)
+    )
     decided = (winner >= 0).float()
     n = decided.sum().clamp(min=1)
     value = (

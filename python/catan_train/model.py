@@ -19,7 +19,7 @@ The default width is 72, about 0.48M parameters on ``catan-obs`` inputs.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 import numpy as np
 import torch
@@ -93,13 +93,6 @@ class ModelOutput:
         return self.logits.log_softmax(-1)
 
 
-def mask_logits(logits: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-    """Set illegal actions to the most negative float: probability exactly 0."""
-    if not bool(mask.any(-1).all()):
-        raise ValueError("every row needs at least one legal action")
-    return logits.masked_fill(~mask, torch.finfo(logits.dtype).min)
-
-
 class BoardGNN(nn.Module):
     def __init__(self, config: ModelConfig = ModelConfig()):
         super().__init__()
@@ -156,7 +149,8 @@ class BoardGNN(nn.Module):
             -1,
         )
         return ModelOutput(
-            logits=mask_logits(logits, mask),
+            # The most negative float: an illegal action has probability exactly 0.
+            logits=logits.masked_fill(~mask, torch.finfo(logits.dtype).min),
             value_logits=self.value_out(self.value_hidden(g).relu()),
             aux=self.aux_out(self.aux_hidden(g).relu()),
         )
@@ -166,6 +160,8 @@ class BoardGNN(nn.Module):
             raise ValueError(
                 f"model expects observation schema {self.config.obs_schema}, got {obs.schema}"
             )
+        if not obs.mask.any(-1).all():  # checked here, before the arrays leave the host
+            raise ValueError("every row needs at least one legal action")
         device = next(self.parameters()).device
         return self(*(torch.from_numpy(a).to(device) for a in obs.arrays().values()))
 
@@ -177,9 +173,6 @@ class BoardGNN(nn.Module):
             yield from (b.hex_update, b.hex_norm, b.global_update, b.global_norm)
         yield from (self.vertex_policy, self.edge_policy, self.hex_policy, self.global_policy)
         yield from (self.value_hidden, self.value_out, self.aux_hidden, self.aux_out)
-
-    def config_dict(self) -> dict:
-        return asdict(self.config)
 
 
 def n_params(model: nn.Module) -> int:

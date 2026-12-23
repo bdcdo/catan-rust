@@ -40,21 +40,14 @@ def imitation_loss(
 ) -> tuple[torch.Tensor, dict[str, float]]:
     device = next(model.parameters()).device
     out = model.forward_obs(batch.obs)
-    action, winner, placement, vps = (
-        torch.from_numpy(a).to(device)
-        for a in (batch.action, batch.winner, batch.placement, batch.vps)
-    )
+    action = torch.from_numpy(batch.action).to(device)
     policy = -out.log_probs().gather(1, action[:, None]).mean()
-    value, aux = outcome_losses(out, winner, placement, vps)
+    value, aux = outcome_losses(out, batch)
     loss = policy + cfg.value_coef * value + cfg.aux_coef * aux
     accuracy = (out.logits.argmax(-1) == action).float().mean()
-    return loss, {
-        "loss": loss.item(),
-        "policy_loss": policy.item(),
-        "value_loss": value.item(),
-        "aux_loss": aux.item(),
-        "accuracy": accuracy.item(),
-    }
+    names = ("loss", "policy_loss", "value_loss", "aux_loss", "accuracy")
+    stats = torch.stack((loss, policy, value, aux, accuracy)).tolist()  # one device sync
+    return loss, dict(zip(names, stats, strict=True))
 
 
 def imitation_step(

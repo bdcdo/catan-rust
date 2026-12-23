@@ -14,12 +14,13 @@ One record is one decision (a position with more than one legal action):
 Widths shown are ``MOCK_OBS``; ``catan-obs`` data has its own.
 
 NPZ stores one array per field, stacked over records. JSONL stores one record
-per line; there ``visits`` may also be a sparse ``{"action": count}`` object.
+per line.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,7 +29,7 @@ import numpy as np
 from . import actions as A
 from . import features as F
 from .budget import Budget
-from .env import EnvProtocol, GameResult
+from .env import EnvProtocol, GameResult, play_round
 from .policy import Policy
 
 _TARGETS = ("action", "winner", "placement", "vps")
@@ -135,27 +136,25 @@ def load(path: str | Path) -> Dataset:
         with np.load(path) as z:
             return _from_fields({k: z[k] for k in z.files})
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-    for row in rows:
-        if isinstance(row.get("visits"), dict):
-            dense = [0.0] * A.ACTION_SPACE
-            for a, n in row["visits"].items():
-                dense[int(a)] = n
-            row["visits"] = dense
     return _from_fields({k: [r[k] for r in rows] for k in rows[0]})
 
 
 class Recorder:
-    """Collects decisions per game and labels them once the game ends."""
+    """Collects the decisions of each trajectory and labels them when its game ends."""
 
-    def __init__(self, num_envs: int):
-        self._open: list[list[tuple]] = [[] for _ in range(num_envs)]
+    def __init__(self):
+        self._open: dict[Hashable, list[tuple]] = {}
         self._done: list[Dataset] = []
 
-    def add(self, i: int, obs: F.Obs, seat: int, action: int, visits=None) -> None:
-        self._open[i].append((obs, seat, action, visits))
+    def add(self, key: Hashable, obs: F.Obs, seat: int, action: int, visits=None) -> bool:
+        """Keep one decision of a one-row ``obs``. A forced move is not one."""
+        if obs.mask.sum() <= 1:
+            return False
+        self._open.setdefault(key, []).append((obs, seat, action, visits))
+        return True
 
-    def finish(self, i: int, result: GameResult) -> None:
-        steps, self._open[i] = self._open[i], []
+    def finish(self, key: Hashable, result: GameResult) -> None:
+        steps = self._open.pop(key, None)
         if not steps:
             return
         labels = [outcome_targets(result, seat) for _, seat, _, _ in steps]
@@ -176,30 +175,46 @@ class Recorder:
         return Dataset.cat(self._done) if self._done else None
 
 
+def record_games(
+    env: EnvProtocol,
+    choose: Callable[[F.Obs, np.ndarray], tuple[np.ndarray, np.ndarray | None]],
+    games: int,
+    rng: np.random.Generator,
+    budget: Budget | None = None,
+) -> Dataset | None:
+    """Play at least ``games`` games, whole rounds at a time, and record them.
+
+    ``choose(obs, rows)`` returns an action for each listed game and, when a
+    search picked them, its visit counts. Stops when the budget runs out,
+    keeping the games that had finished; ``None`` if none had.
+    """
+    budget = budget or Budget()
+    recorder = Recorder()
+
+    def act(obs, seats, rows):
+        actions, visits = choose(obs, rows)
+        for j, i in enumerate(rows):
+            searched = None if visits is None else visits[j]
+            recorder.add(i, obs[i], int(seats[i]), int(actions[j]), searched)
+        return actions
+
+    for _ in range(0, games, env.num_envs):
+        seeds = rng.integers(0, 2**31, env.num_envs)
+        for i, result in enumerate(play_round(env, seeds, act, budget)):
+            if result is not None:
+                recorder.finish(i, result)
+        if budget.expired():
+            break
+    return recorder.dataset()
+
+
 def generate(
     env: EnvProtocol, teacher: Policy, games: int, seed: int, budget: Budget | None = None
 ) -> Dataset | None:
-    """Play ``teacher`` against itself and record every decision.
-
-    Stops when the budget runs out, keeping the games that had finished; ``None``
-    if none had.
-    """
-    budget = budget or Budget()
+    """``record_games`` with ``teacher`` in every seat."""
     rng = np.random.default_rng(seed)
-    recorder = Recorder(env.num_envs)
-    played = 0
-    while played < games and not budget.expired():
-        env.reset(rng.integers(0, 2**31, env.num_envs))
-        live = set(range(env.num_envs))
-        while live and not budget.expired():
-            obs, seats = env.observe()
-            actions = teacher.act(obs, rng)
-            for i in live:
-                if obs.mask[i].sum() > 1:
-                    recorder.add(i, obs[i], int(seats[i]), int(actions[i]))
-            for i, result in enumerate(env.step(actions)):
-                if result is not None:
-                    recorder.finish(i, result)
-                    live.discard(i)
-        played += env.num_envs
-    return recorder.dataset()
+
+    def choose(obs, rows):
+        return teacher.act(obs[rows], rng), None
+
+    return record_games(env, choose, games, rng, budget)

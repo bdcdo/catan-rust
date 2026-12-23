@@ -14,7 +14,7 @@ import numpy as np
 import torch
 
 from . import actions as A
-from .model import BoardGNN, ModelConfig
+from .model import BoardGNN, ModelConfig, n_params
 
 MAGIC = b"CTNN"
 FORMAT_VERSION = 1
@@ -90,7 +90,7 @@ def load_ctnn(path: str | Path) -> BoardGNN:
     config = ModelConfig(width, layers, fh, fv, fe, fg, schema, aux)
     # Check the size on the meta device before allocating what the header asks for.
     with torch.device("meta"):
-        expected = sum(p.numel() for p in BoardGNN(config).parameters())
+        expected = n_params(BoardGNN(config))
     if expected != count:
         raise CtnnError(f"{count} parameters, the dimensions imply {expected}")
     values = np.frombuffer(payload, "<f4").astype(np.float32)

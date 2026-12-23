@@ -30,14 +30,12 @@ def sample_rows(probs: np.ndarray, rng: np.random.Generator) -> np.ndarray:
 
 
 class NetworkPolicy:
-    def __init__(self, model: BoardGNN, greedy: bool = False):
-        self.model, self.greedy = model, greedy
+    def __init__(self, model: BoardGNN):
+        self.model = model
 
     def act(self, obs: F.Obs, rng: np.random.Generator) -> np.ndarray:
         with torch.no_grad():
             logits = self.model.forward_obs(obs).logits
-        if self.greedy:
-            return logits.argmax(-1).cpu().numpy()
         return sample_rows(logits.double().softmax(-1).cpu().numpy(), rng)
 
 

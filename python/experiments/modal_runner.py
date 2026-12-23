@@ -19,7 +19,14 @@ from pathlib import Path
 
 import modal
 
-from .run import RUNS, git_commit, run_experiment, validate_config, write_record
+from .run import (
+    RUNS,
+    git_commit,
+    input_files,
+    run_experiment,
+    validate_config,
+    write_record,
+)
 from .tiers import TIERS
 
 # Setup, data loading and the final match happen outside the training budget.
@@ -37,9 +44,8 @@ image = (
 
 
 def _remote(config: dict, commit: str) -> tuple[dict, bytes]:
-    os.environ["CATAN_GIT_COMMIT"] = commit
     out = Path(tempfile.mkdtemp())
-    record = run_experiment(config, out, device="cuda")
+    record = run_experiment(config, out, device="cuda", commit=commit)
     return record, (out / record["weights"]["file"]).read_bytes()
 
 
@@ -68,15 +74,7 @@ def main(config: str):
     validate_config(cfg)
     if cfg["env"] != "mock":
         raise SystemExit("the Modal image does not build catan-py yet")
-    inputs = [
-        p
-        for p in (
-            cfg["baseline"],
-            cfg["stages"].get("ppo", {}).get("anchor"),
-            *cfg["stages"].get("imitation", {}).get("data", []),
-        )
-        if p and p != "random"
-    ]
+    inputs = input_files(cfg)
     if inputs:
         raise SystemExit(f"local input files are not uploaded yet: {inputs}")
     remote = {"T1": run_t1, "T2": run_t2, "T3": run_t3}[cfg["tier"]]

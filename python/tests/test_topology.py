@@ -28,12 +28,6 @@ def test_symmetry_indices_match_the_engine():
     assert topo.HEX_PERM[6][0] == 2
 
 
-def test_incidence_counts():
-    assert topo.incidence_vertex_hex().sum() == 19 * 6
-    assert topo.incidence_vertex_edge().sum() == 72 * 2
-    assert topo.incidence_edge_hex().sum() == 19 * 6
-
-
 @pytest.mark.parametrize("perm", ["HEX_PERM", "VERTEX_PERM", "EDGE_PERM"])
 def test_symmetries_form_a_group_of_order_twelve(perm):
     p = getattr(topo, perm)

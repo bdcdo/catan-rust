@@ -15,11 +15,10 @@ import os
 import platform
 import re
 import subprocess
-from dataclasses import fields
+from dataclasses import asdict, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
-import numpy as np
 import torch
 
 from catan_train import data as D
@@ -49,10 +48,9 @@ def _pick(cls, d: dict):
     return cls(**{f.name: d[f.name] for f in fields(cls) if f.name in d})
 
 
-def _check_keys(stage: str, d: dict, cls, extra: set[str]) -> None:
-    unknown = set(d) - {f.name for f in fields(cls)} - extra
-    if unknown:
-        raise ValueError(f"unknown keys in stage {stage!r}: {sorted(unknown)}")
+def _check_keys(where: str, d: dict, cls, extra: set[str]) -> None:
+    if unknown := set(d) - {f.name for f in fields(cls)} - extra:
+        raise ValueError(f"unknown keys in {where}: {sorted(unknown)}")
 
 
 STAGES = {
@@ -76,22 +74,29 @@ def validate_config(config: dict) -> None:
         if stage not in STAGES:
             raise ValueError(f"unknown stage {stage!r}, have {sorted(STAGES)}")
         cls, extra = STAGES[stage]
-        _check_keys(stage, d, cls, extra)
+        _check_keys(f"stage {stage!r}", d, cls, extra)
         if not d.get("share", 0) > 0:
             raise ValueError(f"stage {stage!r} needs a positive share")
     if "exit" in config["stages"] and not hasattr(ENVS[config["env"]], "clone_game"):
         raise ValueError(f"env {config['env']!r} has no clone_game, so it cannot run 'exit'")
-    eval_keys = {f.name for f in fields(SPRT)} | {"num_envs", "max_blocks"}
-    if unknown := set(config.get("eval", {})) - eval_keys:
-        raise ValueError(f"unknown keys in 'eval': {sorted(unknown)}")
+    _check_keys("'eval'", config.get("eval", {}), SPRT, {"num_envs", "max_blocks"})
     total = sum(d["share"] for d in config["stages"].values())
     if total > 1 + 1e-9:
         raise ValueError(f"stage shares sum to {total}")
 
 
+def input_files(config: dict) -> list[str]:
+    """The local files a config reads."""
+    stages = config["stages"]
+    paths = (
+        config["baseline"],
+        stages.get("ppo", {}).get("anchor"),
+        *stages.get("imitation", {}).get("data", []),
+    )
+    return [p for p in paths if p and p != "random"]
+
+
 def git_commit() -> str:
-    if commit := os.environ.get("CATAN_GIT_COMMIT"):
-        return commit
     try:
 
         def git(*args):
@@ -143,7 +148,6 @@ def train(
             return Budget()
         return Budget(min(total_seconds * d["share"], clock.remaining()))
 
-    given_anchor = anchor
     if d := stages.get("imitation"):
         budget = stage_budget(d)
         if d.get("data"):
@@ -156,7 +160,8 @@ def train(
                 raise RuntimeError("the imitation budget ended before any teacher game did")
         m = train_imitation(model, dataset, _pick(ImitationConfig, d), budget, seed)
         metrics["imitation"] = m | {"records": len(dataset), "seconds": budget.elapsed()}
-        if given_anchor is None and m["steps"]:  # never anchor to random weights
+        del dataset  # the later stages never read it
+        if anchor is None and m["steps"]:  # never anchor to random weights
             anchor = model
 
     if d := stages.get("ppo"):
@@ -174,16 +179,20 @@ def train(
     return metrics
 
 
-def run_experiment(config: dict, out_dir: Path = RUNS, device: str | None = None) -> dict:
-    """Train, evaluate, export. Returns the record without writing it."""
+def run_experiment(
+    config: dict, out_dir: Path = RUNS, device: str | None = None, commit: str | None = None
+) -> dict:
+    """Train, evaluate, export. Returns the record without writing it.
+
+    ``commit`` is for hosts without the git checkout.
+    """
     validate_config(config)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(config["seed"])
-    np.random.seed(config["seed"])
     seconds = budget_seconds(config["tier"], config.get("budget_seconds"))
     started = datetime.now(timezone.utc)
     hw = hardware(device)
-    commit = git_commit()  # the code that is about to run
+    commit = commit or git_commit()  # the code that is about to run
 
     # Load what the config points at before spending the budget.
     baseline = config["baseline"]
@@ -232,7 +241,7 @@ def run_experiment(config: dict, out_dir: Path = RUNS, device: str | None = None
         "hardware": hw,
         "hardware_in_tier": gpu_in_tier(config["tier"], hw["gpu"]),
         "params": n_params(model),
-        "model": model.config_dict(),
+        "model": asdict(model.config),
         "weights": {
             "file": weights.name,
             "sha256": hashlib.sha256(weights.read_bytes()).hexdigest(),

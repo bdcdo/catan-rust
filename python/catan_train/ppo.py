@@ -18,7 +18,7 @@ import torch
 
 from . import data as D
 from .budget import Budget
-from .env import EnvProtocol
+from .env import EnvProtocol, play_round
 from .losses import outcome_losses
 from .model import BoardGNN
 from .policy import NetworkPolicy, Policy, RandomPolicy, sample_rows
@@ -39,6 +39,7 @@ class PPOConfig:
     grad_clip: float = 0.5
     self_play_prob: float = 0.5  # otherwise the other seats come from the league
     pool_size: int = 8
+    opponents_per_rollout: int = 2  # few distinct networks keep forward passes batched
     snapshot_every: int = 5
 
 
@@ -91,62 +92,57 @@ def collect(
 
     ``None`` if the budget runs out first.
     """
-    budget = budget or Budget()
-    env.reset(rng.integers(0, 2**31, env.num_envs))
+    opponents = [league.sample(rng) for _ in range(cfg.opponents_per_rollout)]
     seat_policy: list[list[Policy | None]] = []  # None marks the learner
     for _ in range(env.num_envs):
         seats: list[Policy | None] = [None] * 4
         if rng.random() >= cfg.self_play_prob:
             learner = rng.integers(4)
-            seats = [None if s == learner else league.sample(rng) for s in range(4)]
+            seats = [
+                None if s == learner else opponents[rng.integers(len(opponents))] for s in range(4)
+            ]
         seat_policy.append(seats)
 
-    # trajectories[(env, seat)] = list of (obs, action, log_prob, value)
-    trajectories: dict[tuple[int, int], list[tuple]] = {}
-    results = [None] * env.num_envs
-    model.eval()
-    while any(r is None for r in results):
-        if budget.expired():
-            return None
-        obs, seats = env.observe()
-        actions = np.zeros(env.num_envs, np.int64)
-        groups: dict[int, tuple[Policy | None, list[int]]] = {}
-        for i in range(env.num_envs):
-            policy = None if results[i] is not None else seat_policy[i][seats[i]]
-            groups.setdefault(id(policy), (policy, []))[1].append(i)
+    recorder = D.Recorder()
+    # (env, seat) -> (log_prob, value) of each recorded decision
+    taken: dict[tuple[int, int], list[tuple[float, float]]] = {}
 
-        for policy, rows in groups.values():
-            sub = obs[np.array(rows)]
+    def act(obs, seats, rows):
+        by_policy: dict[Policy | None, list[int]] = {}
+        for j, i in enumerate(rows):
+            by_policy.setdefault(seat_policy[i][seats[i]], []).append(j)
+        actions = np.zeros(len(rows), np.int64)
+        for policy, js in by_policy.items():
+            sub = obs[rows[js]]
             if policy is not None:
-                actions[rows] = policy.act(sub, rng)
+                actions[js] = policy.act(sub, rng)
                 continue
             with torch.no_grad():
                 out = model.forward_obs(sub)
             log_probs = out.logits.double().log_softmax(-1).cpu().numpy()
             values = out.win_probs()[:, 0].cpu().numpy()
             chosen = sample_rows(np.exp(log_probs), rng)
-            actions[rows] = chosen
-            for j, i in enumerate(rows):
-                if results[i] is None and sub.mask[j].sum() > 1:
-                    trajectories.setdefault((i, int(seats[i])), []).append(
-                        (sub[j], int(chosen[j]), log_probs[j, chosen[j]], float(values[j]))
-                    )
-        for i, result in enumerate(env.step(actions)):
-            if result is not None:
-                results[i] = result
+            actions[js] = chosen
+            for k, j in enumerate(js):
+                key = (int(rows[j]), int(seats[rows[j]]))
+                if recorder.add(key, sub[k], key[1], int(chosen[k])):
+                    taken.setdefault(key, []).append((log_probs[k, chosen[k]], float(values[k])))
+        return actions
 
-    recorder = D.Recorder(env.num_envs)
+    model.eval()
+    results = play_round(env, rng.integers(0, 2**31, env.num_envs), act, budget)
+    if any(r is None for r in results):
+        return None
+
     log_prob, advantage = [], []
-    for (i, seat), steps in trajectories.items():
+    for (i, seat), steps in taken.items():
         result = results[i]
-        values = [s[3] for s in steps]
+        log_probs, values = zip(*steps, strict=True)
         # A truncated game has no outcome: bootstrap from the last value.
         reward = values[-1] if result.winner < 0 else float(result.winner == seat)
         advantage.append(gae(values, reward, cfg.gae_lambda))
-        for obs, action, lp, _ in steps:
-            recorder.add(i, obs, seat, action)
-            log_prob.append(lp)
-        recorder.finish(i, result)
+        log_prob.extend(log_probs)
+        recorder.finish((i, seat), result)
     return Rollout(recorder.dataset(), np.array(log_prob, np.float32), np.concatenate(advantage))
 
 
@@ -163,63 +159,68 @@ def ppo_update(
     cfg: PPOConfig,
     anchor: BoardGNN | None,
     rng: np.random.Generator,
+    budget: Budget | None = None,
 ) -> dict[str, float]:
+    """Mean losses over the minibatches run; empty if the budget allowed none."""
+    budget = budget or Budget()
     device = next(model.parameters()).device
     adv = rollout.advantage
     adv = (adv - adv.mean()) / (adv.std() + 1e-6)
-    totals: dict[str, float] = {}
-    batches = 0
+    n, size = len(rollout), cfg.minibatch
+
+    anchor_lp = None
+    if anchor is not None and cfg.kl_coef > 0:
+        # The anchor is frozen: one pass serves every epoch.
+        with torch.no_grad():
+            anchor_lp = torch.cat(
+                [
+                    anchor.forward_obs(rollout.data.obs[s : s + size]).log_probs()
+                    for s in range(0, n, size)
+                ]
+            )
+
+    minibatches = (
+        order[s : s + size]
+        for order in (rng.permutation(n) for _ in range(cfg.epochs))
+        for s in range(0, n, size)
+    )
+    totals, batches = torch.zeros(5, device=device), 0
     model.train()
-    for _ in range(cfg.epochs):
-        order = rng.permutation(len(rollout))
-        for start in range(0, len(order), cfg.minibatch):
-            idx = order[start : start + cfg.minibatch]
-            batch = rollout.data[idx]
-            out = model.forward_obs(batch.obs)
-            mask, action, winner, placement, vps, old_lp, a = (
-                torch.from_numpy(x).to(device)
-                for x in (
-                    batch.obs.mask,
-                    batch.action,
-                    batch.winner,
-                    batch.placement,
-                    batch.vps,
-                    rollout.log_prob[idx],
-                    adv[idx],
-                )
-            )
-            log_probs = out.log_probs()
-            lp = log_probs.gather(1, action[:, None]).squeeze(1)
-            ratio = (lp - old_lp).exp()
-            policy = -torch.min(ratio * a, ratio.clamp(1 - cfg.clip, 1 + cfg.clip) * a).mean()
-            value, aux = outcome_losses(out, winner, placement, vps)
-            entropy = -masked_kl(log_probs, torch.zeros_like(log_probs), mask).mean()
-            kl = torch.zeros((), device=device)
-            if anchor is not None and cfg.kl_coef > 0:
-                with torch.no_grad():
-                    anchor_lp = anchor.forward_obs(batch.obs).log_probs()
-                kl = masked_kl(log_probs, anchor_lp, mask).mean()
-            loss = (
-                policy
-                + cfg.value_coef * value
-                + cfg.aux_coef * aux
-                - cfg.entropy_coef * entropy
-                + cfg.kl_coef * kl
-            )
-            optimizer.zero_grad()
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
-            optimizer.step()
-            for name, v in (
-                ("loss", loss),
-                ("policy_loss", policy),
-                ("value_loss", value),
-                ("entropy", entropy),
-                ("anchor_kl", kl),
-            ):
-                totals[name] = totals.get(name, 0.0) + v.item()
-            batches += 1
-    return {k: v / batches for k, v in totals.items()}
+    for idx in minibatches:
+        if budget.expired():
+            break
+        batch = rollout.data[idx]
+        out = model.forward_obs(batch.obs)
+        mask, action, old_lp, a = (
+            torch.from_numpy(x).to(device)
+            for x in (batch.obs.mask, batch.action, rollout.log_prob[idx], adv[idx])
+        )
+        log_probs = out.log_probs()
+        lp = log_probs.gather(1, action[:, None]).squeeze(1)
+        ratio = (lp - old_lp).exp()
+        policy = -torch.min(ratio * a, ratio.clamp(1 - cfg.clip, 1 + cfg.clip) * a).mean()
+        value, aux = outcome_losses(out, batch)
+        entropy = -masked_kl(log_probs, torch.zeros_like(log_probs), mask).mean()
+        kl = torch.zeros((), device=device)
+        if anchor_lp is not None:
+            kl = masked_kl(log_probs, anchor_lp[torch.from_numpy(idx).to(device)], mask).mean()
+        loss = (
+            policy
+            + cfg.value_coef * value
+            + cfg.aux_coef * aux
+            - cfg.entropy_coef * entropy
+            + cfg.kl_coef * kl
+        )
+        optimizer.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+        optimizer.step()
+        totals += torch.stack((loss, policy, value, entropy, kl)).detach()
+        batches += 1
+    if not batches:
+        return {}
+    names = ("loss", "policy_loss", "value_loss", "entropy", "anchor_kl")
+    return dict(zip(names, (totals / batches).tolist(), strict=True))
 
 
 def train_ppo(
@@ -241,7 +242,7 @@ def train_ppo(
         rollout = collect(env, model, league, cfg, rng, budget)
         if rollout is None:
             break
-        metrics = ppo_update(model, opt, rollout, cfg, anchor, rng)
+        metrics = ppo_update(model, opt, rollout, cfg, anchor, rng, budget)
         iterations += 1
         decisions += len(rollout)
         if iterations % cfg.snapshot_every == 0:

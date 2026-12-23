@@ -9,7 +9,7 @@ low VP target. Strength measured on it says nothing about strength at Catan.
 from __future__ import annotations
 
 import copy
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -18,6 +18,7 @@ import numpy as np
 from . import actions as A
 from . import features as F
 from . import topology as topo
+from .budget import Budget
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,31 @@ class SearchableEnv(EnvProtocol, Protocol):
         search will read the opponents' cards.
         """
         ...
+
+
+def play_round(
+    env: EnvProtocol,
+    seeds: Sequence[int],
+    act: Callable[[F.Obs, np.ndarray, np.ndarray], np.ndarray],
+    budget: Budget | None = None,
+) -> list[GameResult | None]:
+    """Play one game in every env; every game loop goes through here.
+
+    ``act(obs, seats, rows)`` gets all games and returns one action for each
+    unfinished one, listed in ``rows``. A game the budget cut short is ``None``.
+    """
+    budget = budget or Budget()
+    env.reset(seeds)
+    results: list[GameResult | None] = [None] * env.num_envs
+    while not budget.expired() and any(r is None for r in results):
+        obs, seats = env.observe()
+        rows = np.flatnonzero([r is None for r in results])
+        actions = obs.mask.argmax(-1)  # a finished game offers only a no-op
+        actions[rows] = act(obs, seats, rows)
+        for i, result in enumerate(env.step(actions)):
+            if result is not None:
+                results[i] = result
+    return results
 
 
 _PIPS = {2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 8: 5, 9: 4, 10: 3, 11: 2, 12: 1}

@@ -105,29 +105,19 @@ def self_play(
     rng: np.random.Generator,
     budget: Budget | None = None,
 ) -> D.Dataset | None:
-    """Like ``data.generate``, with the search's visit counts."""
-    budget = budget or Budget()
-    recorder = D.Recorder(env.num_envs)
-    played = 0
-    while played < games and not budget.expired():
-        env.reset(rng.integers(0, 2**31, env.num_envs))
-        live = set(range(env.num_envs))
-        while live and not budget.expired():
-            obs, seats = env.observe()
-            actions = obs.mask.argmax(-1)  # forced moves and finished games
-            rows = [i for i in sorted(live) if obs.mask[i].sum() > 1]
-            if rows:
-                visits = search.visits(env, rows, rng)
-                weights = visits.astype(np.float64) ** (1.0 / temperature)
-                actions[rows] = sample_rows(weights, rng)
-                for i, v in zip(rows, visits):
-                    recorder.add(i, obs[i], int(seats[i]), int(actions[i]), v)
-            for i, result in enumerate(env.step(actions)):
-                if result is not None:
-                    recorder.finish(i, result)
-                    live.discard(i)
-        played += env.num_envs
-    return recorder.dataset()
+    """``data.record_games`` with the search in every seat."""
+
+    def choose(obs, rows):
+        actions = obs.mask[rows].argmax(-1)  # forced moves are not searched
+        visits = np.zeros((len(rows), A.ACTION_SPACE), np.float32)
+        branching = obs.mask[rows].sum(-1) > 1
+        if branching.any():
+            visits[branching] = search.visits(env, rows[branching].tolist(), rng)
+            weights = visits[branching].astype(np.float64) ** (1.0 / temperature)
+            actions[branching] = sample_rows(weights, rng)
+        return actions, visits
+
+    return D.record_games(env, choose, games, rng, budget)
 
 
 def exit_step(
@@ -136,21 +126,19 @@ def exit_step(
     device = next(model.parameters()).device
     model.train()
     out = model.forward_obs(batch.obs)
-    visits, winner, placement, vps = (
-        torch.from_numpy(x).to(device)
-        for x in (batch.visits, batch.winner, batch.placement, batch.vps)
-    )
+    visits = torch.from_numpy(batch.visits).to(device)
     target = visits / visits.sum(-1, keepdim=True)
     # Illegal entries have log-prob ~ -1e38; their target is 0, so drop them.
     log_probs = torch.where(target > 0, out.log_probs(), torch.zeros_like(target))
     policy = -(target * log_probs).sum(-1).mean()
-    value, aux = outcome_losses(out, winner, placement, vps)
+    value, aux = outcome_losses(out, batch)
     loss = policy + cfg.value_coef * value + cfg.aux_coef * aux
     optimizer.zero_grad()
     loss.backward()
     torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
     optimizer.step()
-    return {"loss": loss.item(), "policy_loss": policy.item(), "value_loss": value.item()}
+    stats = torch.stack((loss, policy, value)).tolist()  # one device sync
+    return dict(zip(("loss", "policy_loss", "value_loss"), stats, strict=True))
 
 
 def train_exit(

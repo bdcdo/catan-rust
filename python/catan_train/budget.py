@@ -20,7 +20,3 @@ class Budget:
 
     def expired(self) -> bool:
         return self.remaining() <= 0
-
-    def slice(self, share: float) -> Budget:
-        """A sub-budget of ``share`` of what is left."""
-        return Budget(None if self.seconds is None else self.remaining() * share)

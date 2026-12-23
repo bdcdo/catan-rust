@@ -12,15 +12,14 @@ class Tier:
     name: str
     max_seconds: float | None  # None: open, but disclosed in the record
     gpus: tuple[str, ...]  # Modal GPU strings; empty: any
-    title: str
 
 
 TIERS = {
     t.name: t
     for t in (
-        Tier("T1", 15 * 60, ("L4", "T4"), "Entry"),
-        Tier("T2", 2 * 60 * 60, ("A100", "H100"), "Mid"),
-        Tier("T3", None, (), "Flagship / Open"),
+        Tier("T1", 15 * 60, ("L4", "T4")),  # entry
+        Tier("T2", 2 * 60 * 60, ("A100", "H100")),  # mid
+        Tier("T3", None, ()),  # flagship / open
     )
 }
 

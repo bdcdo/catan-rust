@@ -31,7 +31,13 @@ def test_game_loops_stop_when_the_budget_is_spent(small_model):
     rng = np.random.default_rng(0)
     assert D.generate(env, RandomPolicy(), games=2, seed=0, budget=spent) is None
     assert self_play(env, RootSearch(small_model, 1), 2, 1.0, rng, spent) is None
-    assert ppo.collect(env, small_model, ppo.League(2), ppo.PPOConfig(), rng, spent) is None
+    cfg = ppo.PPOConfig()
+    assert ppo.collect(env, small_model, ppo.League(2), cfg, rng, spent) is None
+    rollout = ppo.collect(env, small_model, ppo.League(2), cfg, rng)
+    before = _weights(small_model)
+    opt = torch.optim.Adam(small_model.parameters())
+    assert ppo.ppo_update(small_model, opt, rollout, cfg, None, rng, spent) == {}
+    assert torch.equal(before, _weights(small_model))
 
 
 def test_mixed_visit_data_concatenates_in_either_order(records):
