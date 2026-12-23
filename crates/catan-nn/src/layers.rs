@@ -43,7 +43,27 @@ pub(crate) struct Linear {
 
 impl Linear {
     /// `out = W · concat(parts) + b`, without materialising the concatenation.
+    ///
+    /// On x86-64 the same loop is also compiled for AVX2 and picked at run time.
+    /// Deliberately without FMA: eight lanes of the same multiplies and adds
+    /// give bit-identical results on every machine, fusing them would not.
     pub fn forward(&self, parts: &[&[f32]], out: &mut [f32]) {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: the CPU was just asked.
+            return unsafe { self.forward_avx2(parts, out) };
+        }
+        self.forward_portable(parts, out);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn forward_avx2(&self, parts: &[&[f32]], out: &mut [f32]) {
+        self.forward_portable(parts, out);
+    }
+
+    #[inline(always)]
+    fn forward_portable(&self, parts: &[&[f32]], out: &mut [f32]) {
         let out = &mut out[..self.n_out];
         out.copy_from_slice(&self.b);
         let mut rows = self.w.chunks_exact(self.n_out);
@@ -79,5 +99,30 @@ impl LayerNorm {
 pub(crate) fn relu(x: &mut [f32]) {
     for v in x {
         *v = v.max(0.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever `forward` dispatches to computes what the portable loop does,
+    /// to the bit.
+    #[test]
+    fn dispatched_and_portable_agree() {
+        let (n_in, n_out) = (37, 29);
+        let mut state = catan_core::rng::seed_state(4);
+        let mut random = |n: usize| -> Vec<f32> {
+            (0..n)
+                .map(|_| catan_core::rng::next_u32(&mut state) as f32 / u32::MAX as f32 - 0.5)
+                .collect()
+        };
+        let params = random(n_in * n_out + n_out);
+        let x = random(n_in);
+        let lin = Params(&params).linear(n_in, n_out);
+        let (mut a, mut b) = (vec![0.0; n_out], vec![0.0; n_out]);
+        lin.forward(&[&x[..11], &x[11..]], &mut a);
+        lin.forward_portable(&[&x], &mut b);
+        assert_eq!(a, b);
     }
 }
