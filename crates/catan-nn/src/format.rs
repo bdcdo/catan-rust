@@ -1,6 +1,7 @@
 //! The `.ctnn` v1 header and checksum. See `FORMAT.md`.
 
 use catan_core::action::ACTION_SPACE;
+use catan_core::topology::{N_EDGES, N_HEXES, N_INTERSECTIONS};
 
 pub const MAGIC: [u8; 4] = *b"CTNN";
 pub const VERSION: u32 = 1;
@@ -87,9 +88,9 @@ impl Header {
 
     /// Width of the flattened observation.
     pub fn flat_input(&self) -> usize {
-        19 * self.f_hex as usize
-            + 54 * self.f_vertex as usize
-            + 72 * self.f_edge as usize
+        N_HEXES * self.f_hex as usize
+            + N_INTERSECTIONS * self.f_vertex as usize
+            + N_EDGES * self.f_edge as usize
             + self.f_global as usize
     }
 
@@ -114,7 +115,7 @@ impl Header {
                     + linear(self.f_edge.into(), d)
                     + linear(self.f_global.into(), d);
                 let block = 2 * linear(4 * d, d) + 2 * linear(3 * d, d) + 4 * 2 * d;
-                let global_policy = actions - (2 * 54 + 72 + 19);
+                let global_policy = actions - (2 * N_INTERSECTIONS + N_EDGES + N_HEXES) as u64;
                 let heads = linear(d, 2)
                     + linear(d, 1)
                     + linear(d, 1)

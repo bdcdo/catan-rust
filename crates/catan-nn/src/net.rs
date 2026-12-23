@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use catan_core::action::ACTION_SPACE;
+use catan_core::action::{
+    ACTION_SPACE, K_BUILD_CITY, K_BUILD_ROAD, K_BUILD_SETTLEMENT, K_MOVE_ROBBER,
+};
 use catan_core::topology::{
     EDGE_ENDS, HEX_INTERSECTIONS, INTERSECTION_DEGREE, INTERSECTION_EDGES, INTERSECTION_HEX_COUNT,
     INTERSECTION_HEXES, N_EDGES, N_HEXES, N_INTERSECTIONS as N_VERTICES,
@@ -19,6 +21,30 @@ pub struct Observation<'a> {
     pub edge: &'a [f32],
     pub global: &'a [f32],
 }
+
+impl<'a> Observation<'a> {
+    /// Split a flat row: hex, vertex, edge and global, in that order.
+    ///
+    /// # Panics
+    /// If `flat` is not `header.flat_input()` long.
+    pub fn from_flat(header: &Header, flat: &'a [f32]) -> Observation<'a> {
+        assert_eq!(flat.len(), header.flat_input(), "flat observation");
+        let (hex, rest) = flat.split_at(N_HEXES * header.f_hex as usize);
+        let (vertex, rest) = rest.split_at(N_VERTICES * header.f_vertex as usize);
+        let (edge, global) = rest.split_at(N_EDGES * header.f_edge as usize);
+        Observation {
+            hex,
+            vertex,
+            edge,
+            global,
+        }
+    }
+}
+
+// The GNN's policy head writes these four kinds by position.
+const _: () = assert!(
+    K_BUILD_SETTLEMENT == 0 && K_BUILD_CITY == 1 && K_BUILD_ROAD == 2 && K_MOVE_ROBBER == 3
+);
 
 /// What a network says about a position. Nothing is masked or normalised.
 pub struct Output {
@@ -132,7 +158,7 @@ fn residual(layer: &(Linear, LayerNorm), parts: &[&[f32]], prev: &[f32], out: &m
     layer.1.forward(out);
 }
 
-fn corners(hex: usize) -> [usize; 6] {
+pub(crate) fn corners(hex: usize) -> [usize; 6] {
     let mut mask = HEX_INTERSECTIONS[hex];
     std::array::from_fn(|_| {
         let v = mask.trailing_zeros() as usize;
@@ -379,12 +405,4 @@ impl Network {
             Body::Gnn(g) => g.forward(h, obs, scratch, out),
         }
     }
-}
-
-/// Logits to probabilities.
-pub fn softmax<const N: usize>(logits: [f32; N]) -> [f32; N] {
-    let max = logits.into_iter().fold(f32::NEG_INFINITY, f32::max);
-    let exp = logits.map(|x| (x - max).exp());
-    let sum: f32 = exp.iter().sum();
-    exp.map(|x| x / sum)
 }

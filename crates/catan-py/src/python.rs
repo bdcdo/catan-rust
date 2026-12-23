@@ -1,11 +1,13 @@
 //! PyO3 bindings. Arguments are converted here, the work happens elsewhere with
 //! the GIL released.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use catan_core::action::ACTION_SPACE;
 use catan_core::sim::MAX_ACTIONS;
-use catan_nn::{Arch, Header, Observation, Output, Scratch};
+use catan_core::topology::{N_EDGES, N_HEXES, N_INTERSECTIONS};
+use catan_nn::{Arch, Observation, Output, Scratch};
 use catan_obs::{F_E, F_G, F_H, F_V, OBS_SCHEMA};
 use numpy::{
     Element, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
@@ -19,8 +21,9 @@ use rayon::prelude::*;
 use crate::sim;
 use crate::table::{
     BoardMode, EDGE_LEN, FLAT_DIM, HEX_LEN, Lineup, Seat, Settings, VERTEX_LEN, check_network,
+    encoder_header,
 };
-use crate::venv::{Config, VecEnv};
+use crate::venv::{Config, VecEnv, build_pool};
 
 fn value_err(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -35,7 +38,7 @@ struct PyNetwork {
 #[pymethods]
 impl PyNetwork {
     #[new]
-    fn new(path: std::path::PathBuf) -> PyResult<PyNetwork> {
+    fn new(path: PathBuf) -> PyResult<PyNetwork> {
         let net = catan_nn::Network::load(path).map_err(value_err)?;
         Ok(PyNetwork { net: Arc::new(net) })
     }
@@ -50,23 +53,13 @@ impl PyNetwork {
             "mlp" => Arch::Mlp,
             other => return Err(value_err(format!("unknown architecture {other:?}"))),
         };
-        let header = Header {
-            arch,
-            obs_schema: OBS_SCHEMA,
-            f_hex: F_H as u32,
-            f_vertex: F_V as u32,
-            f_edge: F_E as u32,
-            f_global: F_G as u32,
-            width,
-            layers,
-            aux_dim,
-        };
+        let header = encoder_header(arch, width, layers, aux_dim);
         let net = catan_nn::Network::random(header, seed).map_err(value_err)?;
         Ok(PyNetwork { net: Arc::new(net) })
     }
 
     /// Write the checkpoint as a `.ctnn` file.
-    fn save(&self, path: std::path::PathBuf) -> PyResult<()> {
+    fn save(&self, path: PathBuf) -> PyResult<()> {
         std::fs::write(path, self.net.to_bytes()).map_err(value_err)
     }
 
@@ -93,28 +86,15 @@ impl PyNetwork {
             )));
         }
         let rows = flat.shape()[0];
-        let data = flat.as_slice().map_err(value_err)?;
+        // In logical row order whatever the array's memory layout.
+        let data: Vec<f32> = flat.as_array().iter().copied().collect();
         let aux_dim = h.aux_dim as usize;
-        let [hex, vertex, edge] = [
-            19 * h.f_hex as usize,
-            54 * h.f_vertex as usize,
-            72 * h.f_edge as usize,
-        ];
         let net = &self.net;
         let outputs: Vec<Output> = py.detach(|| {
             data.par_chunks(width)
                 .map_init(Scratch::default, |scratch, row| {
-                    let (hex, rest) = row.split_at(hex);
-                    let (vertex, rest) = rest.split_at(vertex);
-                    let (edge, global) = rest.split_at(edge);
                     let mut out = Output::default();
-                    let obs = Observation {
-                        hex,
-                        vertex,
-                        edge,
-                        global,
-                    };
-                    net.forward(obs, scratch, &mut out);
+                    net.forward(Observation::from_flat(&h, row), scratch, &mut out);
                     out
                 })
                 .collect()
@@ -142,11 +122,15 @@ fn network_seat(net: Arc<catan_nn::Network>, temperature: f32) -> PyResult<Seat>
     Ok(Seat::Net { net, temperature })
 }
 
+/// Checkpoints already read for this lineup: a path named for several seats is
+/// read and held once.
+type Loaded = Vec<(PathBuf, Arc<catan_nn::Network>)>;
+
 /// `"agent"`, `"random"`, `"heuristic"`, a `.ctnn` path, a `Network`, or
 /// `(path or Network, temperature)`.
-fn parse_seat(spec: &Bound<'_, PyAny>) -> PyResult<Seat> {
+fn parse_seat(spec: &Bound<'_, PyAny>, loaded: &mut Loaded) -> PyResult<Seat> {
     if let Ok((inner, temperature)) = spec.extract::<(Bound<'_, PyAny>, f32)>() {
-        return match parse_seat(&inner)? {
+        return match parse_seat(&inner, loaded)? {
             Seat::Net { net, .. } => network_seat(net, temperature),
             _ => Err(value_err("only a checkpoint takes a temperature")),
         };
@@ -154,25 +138,37 @@ fn parse_seat(spec: &Bound<'_, PyAny>) -> PyResult<Seat> {
     if let Ok(network) = spec.cast::<PyNetwork>() {
         return network_seat(network.get().net.clone(), 1.0);
     }
-    let name: String = spec
+    // Accepts `str` and `os.PathLike`.
+    let name: PathBuf = spec
         .extract()
         .map_err(|_| value_err(format!("not a player: {spec}")))?;
-    match name.as_str() {
-        "agent" => Ok(Seat::Agent),
-        "random" => Ok(Seat::Random),
-        "heuristic" => Ok(Seat::Heuristic),
-        path if path.ends_with(".ctnn") => {
-            let net = catan_nn::Network::load(path).map_err(value_err)?;
-            network_seat(Arc::new(net), 1.0)
+    match name.to_str() {
+        Some("agent") => Ok(Seat::Agent),
+        Some("random") => Ok(Seat::Random),
+        Some("heuristic") => Ok(Seat::Heuristic),
+        _ if name.extension().is_some_and(|e| e == "ctnn") => {
+            let net = match loaded.iter().find(|(path, _)| *path == name) {
+                Some((_, net)) => net.clone(),
+                None => {
+                    let net = Arc::new(catan_nn::Network::load(&name).map_err(value_err)?);
+                    loaded.push((name, net.clone()));
+                    net
+                }
+            };
+            network_seat(net, 1.0)
         }
-        other => Err(value_err(format!(
-            "unknown player {other:?}: expected agent, random, heuristic or a .ctnn path"
+        _ => Err(value_err(format!(
+            "unknown player {name:?}: expected agent, random, heuristic or a .ctnn path"
         ))),
     }
 }
 
-fn parse_lineup(players: &[Bound<'_, PyAny>]) -> PyResult<Lineup> {
-    let seats: Vec<Seat> = players.iter().map(parse_seat).collect::<PyResult<_>>()?;
+fn parse_seats(specs: &[Bound<'_, PyAny>]) -> PyResult<Vec<Seat>> {
+    let mut loaded = Loaded::new();
+    specs.iter().map(|s| parse_seat(s, &mut loaded)).collect()
+}
+
+fn lineup(seats: Vec<Seat>) -> PyResult<Lineup> {
     seats
         .try_into()
         .map_err(|v: Vec<Seat>| value_err(format!("expected 4 players, got {}", v.len())))
@@ -180,25 +176,21 @@ fn parse_lineup(players: &[Bound<'_, PyAny>]) -> PyResult<Lineup> {
 
 /// `seats` as given, or one agent followed by the three `opponents`.
 fn lineup_from(
-    py: Python<'_>,
     opponents: Option<Vec<Bound<'_, PyAny>>>,
     seats: Option<Vec<Bound<'_, PyAny>>>,
 ) -> PyResult<Lineup> {
-    let name = |s: &str| -> PyResult<Bound<'_, PyAny>> { Ok(s.into_pyobject(py)?.into_any()) };
     match (seats, opponents) {
         (Some(_), Some(_)) => Err(value_err("pass opponents or seats, not both")),
-        (Some(seats), None) => parse_lineup(&seats),
+        (Some(seats), None) => lineup(parse_seats(&seats)?),
         (None, opponents) => {
-            let opponents = match opponents {
-                Some(o) if o.len() == 3 => o,
+            let others = match opponents {
+                Some(o) if o.len() == 3 => parse_seats(&o)?,
                 Some(o) => {
                     return Err(value_err(format!("expected 3 opponents, got {}", o.len())));
                 }
-                None => vec![name("random")?, name("random")?, name("random")?],
+                None => vec![Seat::Random; 3],
             };
-            let mut all = vec![name("agent")?];
-            all.extend(opponents);
-            parse_lineup(&all)
+            lineup([vec![Seat::Agent], others].concat())
         }
     }
 }
@@ -241,6 +233,7 @@ struct Buffers {
     truncated: Py<PyArray1<bool>>,
     winner: Py<PyArray1<i8>>,
     seat: Py<PyArray1<i8>>,
+    player: Py<PyArray1<i8>>,
     acted_seat: Py<PyArray1<i8>>,
     vps: Py<PyArray2<u8>>,
     vp_delta: Py<PyArray2<i8>>,
@@ -272,6 +265,22 @@ fn view<'py>(
 }
 
 impl PyVecEnv {
+    /// Run `f` on the observation and mask buffers with the GIL released, then
+    /// refresh `info`.
+    fn advance(
+        &mut self,
+        py: Python<'_>,
+        f: impl FnOnce(&mut VecEnv, &mut [f32], &mut [bool]) -> Result<(), String> + Send,
+    ) -> PyResult<()> {
+        let mut flat = self.buffers.flat.bind(py).readwrite();
+        let mut mask = self.buffers.mask.bind(py).readwrite();
+        let flat = flat.as_slice_mut()?;
+        let mask = mask.as_slice_mut()?;
+        let env = &mut self.env;
+        py.detach(|| f(env, flat, mask)).map_err(value_err)?;
+        self.write_info(py)
+    }
+
     fn write_info(&self, py: Python<'_>) -> PyResult<()> {
         let b = &self.buffers;
         let mut rewards = b.rewards.bind(py).readwrite();
@@ -280,6 +289,7 @@ impl PyVecEnv {
         let mut truncated = b.truncated.bind(py).readwrite();
         let mut winner = b.winner.bind(py).readwrite();
         let mut seat = b.seat.bind(py).readwrite();
+        let mut player = b.player.bind(py).readwrite();
         let mut acted_seat = b.acted_seat.bind(py).readwrite();
         let mut vps = b.vps.bind(py).readwrite();
         let mut vp_delta = b.vp_delta.bind(py).readwrite();
@@ -290,6 +300,7 @@ impl PyVecEnv {
         let truncated = truncated.as_slice_mut()?;
         let winner = winner.as_slice_mut()?;
         let seat = seat.as_slice_mut()?;
+        let player = player.as_slice_mut()?;
         let acted_seat = acted_seat.as_slice_mut()?;
         let vps = vps.as_slice_mut()?;
         let vp_delta = vp_delta.as_slice_mut()?;
@@ -306,6 +317,7 @@ impl PyVecEnv {
             truncated[i] = o.truncated;
             winner[i] = o.winner;
             seat[i] = o.seat;
+            player[i] = o.player;
             acted_seat[i] = o.acted_seat;
         }
         Ok(())
@@ -345,7 +357,7 @@ impl PyVecEnv {
         let env = VecEnv::new(Config {
             num_envs,
             seed,
-            lineup: lineup_from(py, opponents, seats)?,
+            lineup: lineup_from(opponents, seats)?,
             shuffle_seats,
             auto_reset,
             settings: parse_settings(board, best_rate_only, max_actions)?,
@@ -363,6 +375,7 @@ impl PyVecEnv {
             truncated: zeros1(py, n),
             winner: zeros1(py, n),
             seat: zeros1(py, n),
+            player: zeros1(py, n),
             acted_seat: zeros1(py, n),
             vps: zeros2(py, n, 4),
             vp_delta: zeros2(py, n, 4),
@@ -372,15 +385,19 @@ impl PyVecEnv {
         let flat = buffers.flat.bind(py);
         let obs = PyDict::new(py);
         obs.set_item("flat", flat)?;
-        obs.set_item("hex", view(flat, 0, HEX_LEN, &[n, 19, F_H])?)?;
-        obs.set_item("vertex", view(flat, HEX_LEN, VERTEX_LEN, &[n, 54, F_V])?)?;
+        obs.set_item("hex", view(flat, 0, HEX_LEN, &[n, N_HEXES, F_H])?)?;
+        obs.set_item(
+            "vertex",
+            view(flat, HEX_LEN, VERTEX_LEN, &[n, N_INTERSECTIONS, F_V])?,
+        )?;
         let at = HEX_LEN + VERTEX_LEN;
-        obs.set_item("edge", view(flat, at, EDGE_LEN, &[n, 72, F_E])?)?;
+        obs.set_item("edge", view(flat, at, EDGE_LEN, &[n, N_EDGES, F_E])?)?;
         obs.set_item("global", view(flat, at + EDGE_LEN, F_G, &[n, F_G])?)?;
         obs.set_item("action_mask", buffers.mask.bind(py))?;
 
         let info = PyDict::new(py);
         info.set_item("seat", buffers.seat.bind(py))?;
+        info.set_item("player", buffers.player.bind(py))?;
         info.set_item("acted_seat", buffers.acted_seat.bind(py))?;
         info.set_item("rewards", buffers.rewards.bind(py))?;
         info.set_item("truncated", buffers.truncated.bind(py))?;
@@ -422,15 +439,10 @@ impl PyVecEnv {
         py: Python<'py>,
         seeds: Option<Vec<u64>>,
     ) -> PyResult<(Bound<'py, PyDict>, Bound<'py, PyDict>)> {
-        let mut flat = self.buffers.flat.bind(py).readwrite();
-        let mut mask = self.buffers.mask.bind(py).readwrite();
-        let flat = flat.as_slice_mut()?;
-        let mask = mask.as_slice_mut()?;
-        let env = &mut self.env;
-        py.detach(|| env.reset(seeds.as_deref(), flat, mask))
-            .map_err(value_err)?;
+        self.advance(py, |env, flat, mask| {
+            env.reset(seeds.as_deref(), flat, mask)
+        })?;
         self.started = true;
-        self.write_info(py)?;
         Ok((self.obs(py)?, self.info(py)?))
     }
 
@@ -452,16 +464,7 @@ impl PyVecEnv {
         }
         // Copied, so the caller may hand in a view of one of our own buffers.
         let actions = actions.as_array().to_vec();
-        {
-            let mut flat = self.buffers.flat.bind(py).readwrite();
-            let mut mask = self.buffers.mask.bind(py).readwrite();
-            let flat = flat.as_slice_mut()?;
-            let mask = mask.as_slice_mut()?;
-            let env = &mut self.env;
-            py.detach(|| env.step(&actions, flat, mask))
-                .map_err(value_err)?;
-        }
-        self.write_info(py)?;
+        self.advance(py, |env, flat, mask| env.step(&actions, flat, mask))?;
         Ok((
             self.obs(py)?,
             self.buffers.reward.bind(py).clone(),
@@ -475,12 +478,11 @@ impl PyVecEnv {
     #[pyo3(signature = (opponents = None, *, seats = None))]
     fn set_opponents(
         &mut self,
-        py: Python<'_>,
         opponents: Option<Vec<Bound<'_, PyAny>>>,
         seats: Option<Vec<Bound<'_, PyAny>>>,
     ) -> PyResult<()> {
         self.env
-            .set_lineup(lineup_from(py, opponents, seats)?)
+            .set_lineup(lineup_from(opponents, seats)?)
             .map_err(value_err)
     }
 }
@@ -512,15 +514,12 @@ fn simulate_batch<'py>(
     board: &str,
     max_actions: u32,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let lineup = parse_lineup(&players)?;
+    let lineup = lineup(parse_seats(&players)?)?;
     if lineup.iter().any(|s| matches!(s, Seat::Agent)) {
         return Err(value_err("simulate_batch cannot seat an agent; use VecEnv"));
     }
     let settings = parse_settings(board, false, max_actions)?;
-    let pool = n_threads
-        .map(|n| rayon::ThreadPoolBuilder::new().num_threads(n).build())
-        .transpose()
-        .map_err(value_err)?;
+    let pool = build_pool(n_threads).map_err(value_err)?;
     let batch = py.detach(|| {
         let run = || sim::simulate_batch(&lineup, n_games, seed, rotate_seats, &settings);
         match &pool {

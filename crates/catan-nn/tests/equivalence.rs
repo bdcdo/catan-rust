@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use catan_nn::{Arch, Header, Network, Observation, Output, Scratch};
+use catan_nn::{Arch, Network, Observation, Output, Scratch};
 
 const TOLERANCE: f32 = 1e-5;
 
@@ -22,23 +22,11 @@ fn floats(name: &str) -> Vec<f32> {
         .collect()
 }
 
-fn split(h: &Header, x: &[f32]) -> [Vec<f32>; 4] {
-    let (hex, rest) = x.split_at(19 * h.f_hex as usize);
-    let (vertex, rest) = rest.split_at(54 * h.f_vertex as usize);
-    let (edge, global) = rest.split_at(72 * h.f_edge as usize);
-    [hex, vertex, edge, global].map(<[f32]>::to_vec)
-}
-
 fn check(name: &str, arch: Arch) {
     let net = Network::load(fixture(&format!("{name}.ctnn"))).unwrap();
     assert_eq!(net.header().arch, arch);
-    let [hex, vertex, edge, global] = split(net.header(), &floats(&format!("{name}.input.f32")));
-    let obs = Observation {
-        hex: &hex,
-        vertex: &vertex,
-        edge: &edge,
-        global: &global,
-    };
+    let input = floats(&format!("{name}.input.f32"));
+    let obs = Observation::from_flat(net.header(), &input);
     let mut scratch = Scratch::default();
     let mut out = Output::default();
     // Twice: the second call runs on dirty scratch and must not notice.

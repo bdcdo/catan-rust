@@ -60,12 +60,14 @@ class VecEnv:
     `obs`: "flat" [N, FLAT_DIM] float32; "hex", "vertex", "edge", "global"
     are views into it; "action_mask" [N, 296] bool.
 
-    `info`: "seat" [N] int8 (absolute seat now to act), "acted_seat" [N] int8,
+    `info`: "seat" [N] int8 (absolute seat now to act), "player" [N] int8 (the
+    lineup index at that seat: which of your policies to ask), "acted_seat" [N] int8,
     "rewards" [N, 4] float32 (1 for the winner), "truncated" [N] bool,
     "winner" [N] int8, "vps" [N, 4] uint8, "vp_delta" [N, 4] int8, "players"
     [N, 4] uint8 (index into the lineup at each seat). After a `done`, all but
-    "seat" describe the game that just ended. "vps" counts hidden victory-point
-    cards: a training signal, not a policy input.
+    "seat" and "player" describe the game that just ended. "vps" counts hidden
+    victory-point cards: a training signal, not a policy input. The "vp_delta"
+    returned by `step` over one game adds up to its final "vps".
     """
 
     num_envs: int

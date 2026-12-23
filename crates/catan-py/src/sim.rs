@@ -62,7 +62,7 @@ pub fn simulate_batch(
             let players = std::array::from_fn(|s| (s as u8 + 4 - shift) % 4);
             let mut table = Table::new(seed.wrapping_add(i), lineup, players, settings);
             table.advance(settings, Some(&mut batch.stats));
-            table.record_end(&mut batch.stats);
+            batch.stats.record_end(&table.state, table.actions);
             if let Some(w) = table.winner() {
                 batch.player_wins[table.players[w as usize] as usize] += 1;
             }

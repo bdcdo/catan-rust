@@ -36,10 +36,15 @@ def test_step_fills_the_same_arrays_and_episodes_finish():
     flat, mask = obs["flat"], obs["action_mask"]
     rng = np.random.default_rng(0)
     finished = wins = 0
+    points = np.zeros((32, 4), int)
     for _ in range(3000):
         obs, reward, done, info = env.step(legal_actions(mask, rng))
         assert obs["flat"] is flat and obs["action_mask"] is mask
         assert mask.any(axis=1).all()
+        points += info["vp_delta"]
+        assert np.array_equal(points, info["vps"])
+        points[done] = 0
+        assert (info["player"] == 0).all()
         finished += int(done.sum())
         wins += int(reward.sum())
         assert (info["winner"][done] >= 0).all()
@@ -92,7 +97,7 @@ def test_checkpoint_opponents_and_forward(tmp_path):
     net = catan_py.Network.random("gnn", width=16, layers=2, seed=3)
     path = tmp_path / "net.ctnn"
     net.save(path)
-    env = catan_py.VecEnv(4, opponents=[str(path), (net, 0.0), "heuristic"])
+    env = catan_py.VecEnv(4, opponents=[path, (str(path), 0.0), "heuristic"])
     obs, _ = env.reset()
     rng = np.random.default_rng(2)
     for _ in range(50):
@@ -103,6 +108,11 @@ def test_checkpoint_opponents_and_forward(tmp_path):
     assert aux.shape == (4, 16)
     assert np.isfinite(policy).all()
     env.set_opponents(["random"] * 3)
+
+    # Memory layout must not change what gets computed.
+    fortran, _, _ = catan_py.Network(path).forward(np.asfortranarray(obs["flat"]))
+    c_order, _, _ = catan_py.Network(path).forward(obs["flat"].copy())
+    assert np.array_equal(fortran, c_order)
 
     path.write_bytes(path.read_bytes()[:-4])
     with pytest.raises(ValueError, match="payload"):

@@ -8,8 +8,9 @@ use catan_core::action::{ACTION_SPACE, Action};
 use catan_core::event::apply_observed;
 use catan_core::policy::{Policy, RandomPolicy};
 use catan_core::sim::{MAX_ACTIONS, Stats};
+use catan_core::topology::{N_EDGES, N_HEXES, N_INTERSECTIONS};
 use catan_core::{Board, GameState, LegalActions, N_PLAYERS, Phase, rng, rules};
-use catan_nn::{Network, Observation, Output, Scratch};
+use catan_nn::{Arch, Header, Network, Observation, Output, Scratch};
 use catan_obs::{
     BeliefTracker, EncodeOptions, F_E, F_G, F_H, F_V, GraphObsMut, OBS_SCHEMA, ObserverView,
     action_from_index, encode,
@@ -17,9 +18,9 @@ use catan_obs::{
 
 use crate::bots;
 
-pub const HEX_LEN: usize = 19 * F_H;
-pub const VERTEX_LEN: usize = 54 * F_V;
-pub const EDGE_LEN: usize = 72 * F_E;
+pub const HEX_LEN: usize = N_HEXES * F_H;
+pub const VERTEX_LEN: usize = N_INTERSECTIONS * F_V;
+pub const EDGE_LEN: usize = N_EDGES * F_E;
 /// Width of one flat observation: hex, vertex, edge, global, in that order.
 pub const FLAT_DIM: usize = HEX_LEN + VERTEX_LEN + EDGE_LEN + F_G;
 
@@ -45,11 +46,27 @@ pub enum Seat {
 /// absolute seat each one takes is decided per game.
 pub type Lineup = [Seat; N_PLAYERS];
 
+/// The header of a checkpoint for the encoder this build has.
+pub fn encoder_header(arch: Arch, width: u32, layers: u32, aux_dim: u32) -> Header {
+    Header {
+        arch,
+        obs_schema: OBS_SCHEMA,
+        f_hex: F_H as u32,
+        f_vertex: F_V as u32,
+        f_edge: F_E as u32,
+        f_global: F_G as u32,
+        width,
+        layers,
+        aux_dim,
+    }
+}
+
 /// Whether `net` was trained on the encoder this build has.
 pub fn check_network(net: &Network) -> Result<(), String> {
     let h = net.header();
-    let got = (h.obs_schema, h.f_hex, h.f_vertex, h.f_edge, h.f_global);
-    let want = (OBS_SCHEMA, F_H as u32, F_V as u32, F_E as u32, F_G as u32);
+    let ours = encoder_header(h.arch, h.width, h.layers, h.aux_dim);
+    let dims = |h: &Header| (h.obs_schema, h.f_hex, h.f_vertex, h.f_edge, h.f_global);
+    let (got, want) = (dims(h), dims(&ours));
     if got != want {
         return Err(format!(
             "checkpoint expects (obs_schema, f_hex, f_vertex, f_edge, f_global) = {got:?}, \
@@ -93,12 +110,7 @@ impl Default for Settings {
 
 /// SplitMix64 over the combination, for independent streams from one seed.
 pub(crate) fn mix(a: u64, b: u64) -> u64 {
-    let mut z = a
-        .wrapping_add(0x9e37_79b9_7f4a_7c15)
-        .wrapping_add(b.wrapping_mul(0xd1b5_4a32_d192_ed03));
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
+    rng::seed_state(a.wrapping_add(b.wrapping_mul(0xd1b5_4a32_d192_ed03)))
 }
 
 pub struct Table {
@@ -243,14 +255,9 @@ impl Table {
             let la = rules::generate(&self.state);
             let n = la.count();
             debug_assert!(n > 0, "no legal action in {:?}", self.state.phase);
-            let phase = self.state.phase.index();
             let seat = self.state.current as usize;
             if let Some(stats) = stats.as_deref_mut() {
-                stats.phase_actions[phase] += 1;
-                if n > 1 {
-                    stats.phase_decisions[phase] += 1;
-                    stats.decisions += 1;
-                }
+                stats.record_action(self.state.phase, n);
             }
             let a = if n == 1 {
                 la.select(0)
@@ -263,20 +270,6 @@ impl Table {
             self.apply(a);
         }
         false
-    }
-
-    /// Record a finished game, matching `sim::play_game`'s bookkeeping.
-    pub fn record_end(&self, stats: &mut Stats) {
-        stats.games += 1;
-        stats.actions += u64::from(self.actions);
-        stats.turns += u64::from(self.state.turn);
-        match self.winner() {
-            Some(w) => stats.winners[w as usize] += 1,
-            None => stats.stalemates += u64::from(self.state.phase != Phase::GameOver),
-        }
-        for (hist, p) in stats.vp_hist.iter_mut().zip(&self.state.players) {
-            hist[(p.vps as usize).min(12)] += 1;
-        }
     }
 
     pub fn winner(&self) -> Option<u8> {
@@ -311,20 +304,7 @@ impl Table {
                 let k = self.random[seat].choose(&self.state, &self.board, la, n);
                 la.select(k)
             }
-            Seat::Heuristic => {
-                let mut legal = [Action(0); ACTION_SPACE];
-                let counts = la.counts();
-                for k in 0..n {
-                    legal[k as usize] = la.select_with(&counts, k);
-                }
-                bots::choose(
-                    &self.state,
-                    &self.board,
-                    la,
-                    &legal[..n as usize],
-                    &mut self.rng,
-                )
-            }
+            Seat::Heuristic => bots::choose(&self.state, &self.board, la, &mut self.rng),
             Seat::Net { net, temperature } => NET.with_borrow_mut(|s| {
                 let tracker = self.trackers[seat]
                     .as_ref()
@@ -339,19 +319,8 @@ impl Table {
                     &mut s.obs,
                     &mut s.mask,
                 );
-                let (hex, rest) = s.obs.split_at(HEX_LEN);
-                let (vertex, rest) = rest.split_at(VERTEX_LEN);
-                let (edge, global) = rest.split_at(EDGE_LEN);
-                net.forward(
-                    Observation {
-                        hex,
-                        vertex,
-                        edge,
-                        global,
-                    },
-                    &mut s.scratch,
-                    &mut s.out,
-                );
+                let obs = Observation::from_flat(net.header(), &s.obs);
+                net.forward(obs, &mut s.scratch, &mut s.out);
                 let i = pick(&s.out.policy, &s.mask, *temperature, &mut self.rng);
                 action_from_index(i, seat as u8)
             }),
@@ -381,23 +350,5 @@ mod tests {
         let mut state = rng::seed_state(1);
         assert_eq!(pick(&[0.0, 3.0, 2.0], &mask, 0.0, &mut state), 1);
         assert_eq!(pick(&[0.0, 1e30, -1e30], &mask, 1.0, &mut state), 1);
-    }
-
-    /// The loop is the engine's playout loop: same seeds, same games.
-    #[test]
-    fn four_random_seats_reproduce_play_many() {
-        let settings = Settings {
-            board: BoardMode::Standard,
-            ..Settings::default()
-        };
-        let lineup = [Seat::Random, Seat::Random, Seat::Random, Seat::Random];
-        let mut stats = Stats::default();
-        for seed in 40..60 {
-            let mut t = Table::new(seed, &lineup, [0, 1, 2, 3], &settings);
-            assert!(!t.advance(&settings, Some(&mut stats)));
-            t.record_end(&mut stats);
-        }
-        let want = catan_core::sim::play_many(40, 20, &Board::standard(), RandomPolicy::seats);
-        assert_eq!(stats, want);
     }
 }

@@ -80,13 +80,7 @@ fn goal(s: &GameState, la: &LegalActions) -> [u8; N_RESOURCES] {
 /// constants below. A trade scores above ending the turn only when it brings the
 /// hand strictly closer to the goal, which is also what stops it from trading
 /// back and forth for ever.
-pub fn choose(
-    s: &GameState,
-    board: &Board,
-    la: &LegalActions,
-    legal: &[Action],
-    state: &mut u64,
-) -> Action {
+pub fn choose(s: &GameState, board: &Board, la: &LegalActions, state: &mut u64) -> Action {
     let me = s.me();
     let goal = goal(s, la);
     let score = |a: Action| -> i32 {
@@ -149,10 +143,11 @@ pub fn choose(
         }
     };
 
-    let mut best = legal[0];
+    let counts = la.counts();
+    let mut best = la.select_with(&counts, 0);
     let mut best_score = i32::MIN;
     let mut ties = 0;
-    for &a in legal {
+    for a in (0..la.count()).map(|k| la.select_with(&counts, k)) {
         let v = score(a);
         if v > best_score {
             (best, best_score, ties) = (a, v, 1);

@@ -27,13 +27,16 @@ pub struct Config {
 
 /// What one step did to one env.
 ///
-/// `seat` belongs to the decision now waiting. Everything else describes the
-/// game the submitted action was played in, which under `auto_reset` has
-/// already been replaced if `done`.
+/// `seat` and `player` belong to the decision now waiting. Everything else
+/// describes the game the submitted action was played in, which under
+/// `auto_reset` has already been replaced if `done`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Outcome {
     /// Absolute seat to act, or -1 once a game is over and not reset.
     pub seat: i8,
+    /// Lineup index of whoever is at `seat`, or -1 with it. After a `done` this
+    /// is the only way to know it: `players` still describes the old game.
+    pub player: i8,
     /// Absolute seat that took the submitted action.
     pub acted_seat: i8,
     /// 1 for the winner, 0 otherwise, by absolute seat; only when `done`.
@@ -47,6 +50,8 @@ pub struct Outcome {
     /// Victory points by absolute seat, hidden victory-point cards included: a
     /// training signal, never an input to a policy.
     pub vps: [u8; N_PLAYERS],
+    /// Change in `vps` since the previous step of the same game, counting from
+    /// zero: over a game these add up to its final `vps`.
     pub vp_delta: [i8; N_PLAYERS],
     /// Lineup index at each absolute seat.
     pub players: [u8; N_PLAYERS],
@@ -55,6 +60,7 @@ pub struct Outcome {
 impl Outcome {
     const EMPTY: Outcome = Outcome {
         seat: -1,
+        player: -1,
         acted_seat: -1,
         rewards: [0.0; N_PLAYERS],
         reward: 0.0,
@@ -72,8 +78,8 @@ struct Env {
     episode: u64,
     table: Table,
     out: Outcome,
-    /// Over, and waiting for `reset` because `auto_reset` is off.
-    halted: bool,
+    /// VPs already handed out through `vp_delta` in the current game.
+    reported: [u8; N_PLAYERS],
     /// What `apply` will be given; set by the validation pass.
     next: Action,
 }
@@ -112,10 +118,22 @@ impl Env {
     fn start(&mut self, config: &Config, seed: u64) {
         let players = seats_for(seed, config.shuffle_seats);
         self.table = Table::new(seed, &config.lineup, players, &config.settings);
-        self.halted = false;
+        self.reported = [0; N_PLAYERS];
         // An agent decides within the first MIN_MAX_ACTIONS actions.
         let pending = self.table.advance(&config.settings, None);
         debug_assert!(pending);
+    }
+
+    /// Over, and waiting for `reset` because `auto_reset` is off.
+    fn halted(&self) -> bool {
+        self.out.seat < 0
+    }
+
+    /// Point `out` at the decision now waiting.
+    fn waiting(&self, out: &mut Outcome) {
+        let seat = self.table.state.current;
+        out.seat = seat as i8;
+        out.player = self.table.players[seat as usize] as i8;
     }
 
     fn next_seed(&mut self, config: &Config) -> u64 {
@@ -124,7 +142,7 @@ impl Env {
     }
 
     fn observe(&self, config: &Config, obs: &mut [f32], mask: &mut [bool]) {
-        if self.halted {
+        if self.halted() {
             obs.fill(0.0);
             mask.fill(false);
             mask[skip_index()] = true;
@@ -139,17 +157,18 @@ impl Env {
 
     fn begin(&mut self, config: &Config, seed: u64, obs: &mut [f32], mask: &mut [bool]) {
         self.start(config, seed);
-        self.out = Outcome {
-            seat: self.table.state.current as i8,
+        let mut out = Outcome {
             vps: self.table.vps(),
             players: self.table.players,
             ..Outcome::EMPTY
         };
+        self.waiting(&mut out);
+        self.out = out;
         self.observe(config, obs, mask);
     }
 
     fn step(&mut self, config: &Config, obs: &mut [f32], mask: &mut [bool]) {
-        if self.halted {
+        if self.halted() {
             self.out = Outcome {
                 vps: self.out.vps,
                 players: self.out.players,
@@ -157,9 +176,6 @@ impl Env {
             };
             return self.observe(config, obs, mask);
         }
-        // Nothing touches the table between steps, so this is what the caller
-        // was last told.
-        let before = self.table.vps();
         let acted = self.table.state.current;
         self.table.apply(self.next);
         let pending = self.table.advance(&config.settings, None);
@@ -168,12 +184,13 @@ impl Env {
         let mut out = Outcome {
             acted_seat: acted as i8,
             vps,
-            vp_delta: std::array::from_fn(|p| vps[p] as i8 - before[p] as i8),
+            vp_delta: std::array::from_fn(|p| vps[p] as i8 - self.reported[p] as i8),
             players: self.table.players,
             ..Outcome::EMPTY
         };
+        self.reported = vps;
         if pending {
-            out.seat = self.table.state.current as i8;
+            self.waiting(&mut out);
         } else {
             out.done = true;
             out.truncated = self.table.state.phase != Phase::GameOver;
@@ -185,14 +202,20 @@ impl Env {
             if config.auto_reset {
                 let seed = self.next_seed(config);
                 self.start(config, seed);
-                out.seat = self.table.state.current as i8;
-            } else {
-                self.halted = true;
+                self.waiting(&mut out);
             }
         }
         self.out = out;
         self.observe(config, obs, mask);
     }
+}
+
+/// A pool of `n_threads`, or `None` to use rayon's global one.
+pub(crate) fn build_pool(n_threads: Option<usize>) -> Result<Option<rayon::ThreadPool>, String> {
+    n_threads
+        .map(|n| rayon::ThreadPoolBuilder::new().num_threads(n).build())
+        .transpose()
+        .map_err(|e| e.to_string())
 }
 
 fn skip_index() -> usize {
@@ -203,30 +226,18 @@ impl VecEnv {
     /// Call [`reset`](VecEnv::reset) before the first [`step`](VecEnv::step).
     pub fn new(config: Config) -> Result<VecEnv, String> {
         check(&config)?;
-        let pool = config
-            .n_threads
-            .map(|n| {
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(n)
-                    .build()
-                    .map_err(|e| e.to_string())
-            })
-            .transpose()?;
+        let pool = build_pool(config.n_threads)?;
         let envs = (0..config.num_envs)
             .map(|i| Env {
                 index: i as u64,
                 episode: 0,
                 table: Table::new(0, &config.lineup, [0, 1, 2, 3], &config.settings),
                 out: Outcome::EMPTY,
-                halted: true,
+                reported: [0; N_PLAYERS],
                 next: Action(0),
             })
             .collect();
         Ok(VecEnv { config, envs, pool })
-    }
-
-    pub fn config(&self) -> &Config {
-        &self.config
     }
 
     pub fn num_envs(&self) -> usize {
@@ -242,13 +253,6 @@ impl VecEnv {
         check(&config)?;
         self.config = config;
         Ok(())
-    }
-
-    /// VPs of the game `env` is playing now, which is what its next `vp_delta`
-    /// is measured from. Differs from the outcome's `vps` right after an
-    /// auto-reset.
-    pub fn current_vps(&self, env: usize) -> [u8; N_PLAYERS] {
-        self.envs[env].table.vps()
     }
 
     pub fn outcome(&self, env: usize) -> &Outcome {
@@ -324,7 +328,7 @@ impl VecEnv {
             ));
         }
         for (i, (env, &raw)) in self.envs.iter_mut().zip(actions).enumerate() {
-            if env.halted {
+            if env.halted() {
                 continue;
             }
             let seat = env.table.state.current;

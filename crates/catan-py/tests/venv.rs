@@ -88,9 +88,6 @@ fn episodes_end_reset_and_account_for_every_point() {
     let n = 16;
     let mut run = Run::new(config(n));
     let mut points = vec![[0i32; 4]; n];
-    for (p, o) in points.iter_mut().zip(run.outcomes()) {
-        *p = o.vps.map(i32::from);
-    }
     let mut finished = 0;
     let mut agent_wins = 0;
     let mut agent_seats = std::collections::BTreeSet::new();
@@ -99,11 +96,12 @@ fn episodes_end_reset_and_account_for_every_point() {
         run.step();
         for (i, o) in run.outcomes().into_iter().enumerate() {
             assert_eq!(o.acted_seat, waiting[i].seat);
+            // The waiting seat is always the lineup's agent, in the new game too.
+            assert_eq!(o.player, 0);
             for (total, delta) in points[i].iter_mut().zip(o.vp_delta) {
                 *total += i32::from(delta);
             }
             assert_eq!(points[i], o.vps.map(i32::from), "vp_delta lost points");
-            // The waiting seat is always the lineup's agent.
             if o.done {
                 finished += 1;
                 assert!(!o.truncated);
@@ -115,9 +113,8 @@ fn episodes_end_reset_and_account_for_every_point() {
                 if o.players[w] == 0 {
                     agent_wins += 1;
                 }
-                // `vps` was the finished game's; the next delta is measured
-                // from the new one.
-                points[i] = run.env.current_vps(i).map(i32::from);
+                // The next game counts from zero.
+                points[i] = [0; 4];
             } else {
                 assert_eq!(o.rewards, [0.0; 4]);
                 assert_eq!(o.players[o.seat as usize], 0);
@@ -336,5 +333,29 @@ fn simulate_batch_is_the_engine_loop_and_tracks_players() {
         batch.player_wins[0] > 150,
         "the heuristic should crush random play, won {} of 200",
         batch.player_wins[0]
+    );
+}
+
+#[test]
+fn player_names_who_is_to_act_even_after_a_reset() {
+    let mut run = Run::new(Config {
+        lineup: [Seat::Agent, Seat::Agent, Seat::Random, Seat::Random],
+        ..config(8)
+    });
+    // A step's `players` describes the game the action landed in: the one the
+    // previous step's `seat` and `player` were talking about.
+    let mut games = 0;
+    for _ in 0..3_000 {
+        let waiting = run.outcomes();
+        run.step();
+        for (o, was) in run.outcomes().into_iter().zip(waiting) {
+            assert_eq!(o.players[was.seat as usize] as i8, was.player);
+            assert!(o.player == 0 || o.player == 1, "not an agent's turn");
+            games += u32::from(o.done);
+        }
+    }
+    assert!(
+        games > 8,
+        "never checked a decision made right after a reset"
     );
 }

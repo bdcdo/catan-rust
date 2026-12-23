@@ -91,6 +91,37 @@ impl Stats {
         }
     }
 
+    /// Count one action about to be applied in `phase`, which offered
+    /// `n_legal` choices. Every playout loop records through this and
+    /// [`Stats::record_end`], so that their counters mean the same thing.
+    #[inline]
+    pub fn record_action(&mut self, phase: Phase, n_legal: u32) {
+        self.phase_actions[phase.index()] += 1;
+        if is_decision(n_legal) {
+            self.phase_decisions[phase.index()] += 1;
+            self.decisions += 1;
+        }
+    }
+
+    /// Count the game that ended in `s`, or was abandoned there, after
+    /// `actions` actions.
+    pub fn record_end(&mut self, s: &GameState, actions: u32) {
+        self.games += 1;
+        self.actions += u64::from(actions);
+        self.turns += u64::from(s.turn);
+        // A game whose final action is also the capped one is a win, not a
+        // stalemate: the two tallies are mutually exclusive.
+        if s.phase != Phase::GameOver {
+            self.stalemates += 1;
+        }
+        if let Some(w) = rules::victory::winner(s) {
+            self.winners[w as usize] += 1;
+        }
+        for (hist, p) in self.vp_hist.iter_mut().zip(&s.players) {
+            hist[(p.vps as usize).min(12)] += 1;
+        }
+    }
+
     pub fn decisions_per_game(&self) -> f64 {
         if self.games == 0 {
             0.0
@@ -198,9 +229,8 @@ pub fn play_game_capped<P: Policies>(
         let n = legal::total(&counts);
         debug_assert!(n > 0, "no legal action in {:?}", s.phase);
 
-        stats.phase_actions[s.phase.index()] += 1;
+        stats.record_action(s.phase, n);
         let k = if is_decision(n) {
-            stats.phase_decisions[s.phase.index()] += 1;
             decisions += 1;
             // Nothing to choose means nothing to ask. Outside the policy so it
             // holds for every `Policies` implementation by construction: one
@@ -220,28 +250,12 @@ pub fn play_game_capped<P: Policies>(
 
         actions += 1;
         if actions >= cap {
-            // A game whose final action is also the capped one is a win, not a
-            // stalemate. Without this test it was counted as both: `stalemates`
-            // went up and `winner` still returned the owner, so one game
-            // contributed to two mutually exclusive tallies.
-            if s.phase != Phase::GameOver {
-                stats.stalemates += 1;
-            }
             break;
         }
     }
 
+    stats.record_end(&s, actions);
     let winner = rules::victory::winner(&s);
-    stats.games += 1;
-    stats.decisions += decisions as u64;
-    stats.actions += actions as u64;
-    stats.turns += s.turn as u64;
-    if let Some(w) = winner {
-        stats.winners[w as usize] += 1;
-    }
-    for p in 0..N_PLAYERS {
-        stats.vp_hist[p][(s.players[p].vps as usize).min(12)] += 1;
-    }
 
     Outcome {
         winner,
