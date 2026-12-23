@@ -41,7 +41,7 @@
 use catan_core::action::*;
 use catan_core::board::{Board, N_PORT_KINDS};
 use catan_core::cards::*;
-use catan_core::state::{N_PHASES, N_PLAYERS, NO_HOLDER, PlayerState, flags};
+use catan_core::state::{N_PHASES, N_PLAYERS, PlayerState, flags};
 use catan_core::topology::*;
 
 use crate::belief::BeliefTracker;
@@ -277,8 +277,8 @@ fn seat_block(view: &ObserverView, rel: u8, s: &SeatView, out: &mut [f32]) {
     out[16] = player.roads_left() as f32 / MAX_ROADS as f32;
     out[17] = player.settlements_left() as f32 / MAX_SETTLEMENTS as f32;
     out[18] = player.cities_left() as f32 / MAX_CITIES as f32;
-    out[19] = flag(view.largest_army != NO_HOLDER && view.largest_army == rel);
-    out[20] = flag(view.longest_road_holder != NO_HOLDER && view.longest_road_holder == rel);
+    out[19] = flag(view.largest_army == rel);
+    out[20] = flag(view.longest_road_holder == rel);
     out[21] = flag(view.current == rel);
     out[22] = flag(view.turn_owner == rel);
 }
