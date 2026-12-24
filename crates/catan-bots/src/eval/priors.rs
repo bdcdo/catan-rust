@@ -8,9 +8,10 @@ use catan_core::action::*;
 use catan_core::cards::*;
 use catan_core::topology::*;
 use catan_core::{Action, Board, LegalActions, Phase};
-use catan_obs::{ObserverView, relative_seat};
+use catan_obs::ObserverView;
 
-use super::features::bits;
+use super::features::{bits, public};
+use crate::chance::dice_ways;
 
 /// Priors for the actions of the seat to move, which should be the viewer.
 pub(super) fn priors(view: &ObserverView, board: &Board, la: &LegalActions) -> Vec<f32> {
@@ -33,10 +34,7 @@ fn pips(board: &Board, v: usize) -> f32 {
 }
 
 fn hex_pips(board: &Board, h: usize) -> f32 {
-    match board.hex_number[h] {
-        0 => 0.0,
-        n => f32::from(6 - n.abs_diff(7)),
-    }
+    f32::from(dice_ways(board.hex_number[h]))
 }
 
 /// How many cards the builds still within reach are missing, over all of them.
@@ -72,8 +70,11 @@ fn logit(view: &ObserverView, board: &Board, a: Action) -> f32 {
             }
             1.0 + best * 0.2
         }
-        K_BUY_DEV => 2.5,
-        K_PLAY_KNIGHT | K_PLAY_MONOPOLY | K_PLAY_YEAR_OF_PLENTY | K_PLAY_ROAD_BUILDING => 2.5,
+        K_BUY_DEV
+        | K_PLAY_KNIGHT
+        | K_PLAY_MONOPOLY
+        | K_PLAY_YEAR_OF_PLENTY
+        | K_PLAY_ROAD_BUILDING => 2.5,
         K_ROLL => 2.0,
         K_END_TURN => 1.0,
         K_MARITIME_TRADE => {
@@ -102,7 +103,7 @@ fn logit(view: &ObserverView, board: &Board, a: Action) -> f32 {
             1.0 + swing * hex_pips(board, arg) * 0.2
         }
         K_STEAL_FROM => {
-            let victim = &view.seats[usize::from(relative_seat(view.seat, arg as u8))];
+            let victim = public(view, arg);
             1.0 + f32::from(victim.public_vps) * 0.3 + f32::from(victim.hand_size) * 0.05
         }
         K_CHOOSE_RESOURCE => {

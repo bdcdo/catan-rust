@@ -29,8 +29,6 @@ pub struct ExpectiAlphaBetaBot<S = ValueWeights> {
     /// this to reproduce that; by default the window is reopened there.
     pub catanatron_pruning: bool,
     rng: u64,
-    deadline: Option<Instant>,
-    expired: bool,
 }
 
 impl ExpectiAlphaBetaBot {
@@ -49,45 +47,43 @@ impl<S: Score> ExpectiAlphaBetaBot<S> {
             time_budget: None,
             catanatron_pruning: false,
             rng: catan_core::rng::seed_state(seed),
-            deadline: None,
-            expired: false,
         }
     }
+}
 
-    fn leaf(&mut self, s: &GameState, board: &Board, me: u8) -> f64 {
-        self.scorer.score(&ObserverView::of(s, me), board)
+/// One decision: the tree under a sampled world.
+struct Tree<'a, S> {
+    board: &'a Board,
+    scorer: &'a mut S,
+    me: u8,
+    catanatron_pruning: bool,
+    /// Past this, every position is a leaf.
+    deadline: Option<Instant>,
+}
+
+impl<S: Score> Tree<'_, S> {
+    fn expired(&self) -> bool {
+        self.deadline.is_some_and(|d| Instant::now() >= d)
     }
 
-    fn node(
-        &mut self,
-        s: &GameState,
-        board: &Board,
-        me: u8,
-        depth: u32,
-        alpha: f64,
-        beta: f64,
-    ) -> f64 {
-        self.expired |= self.deadline.is_some_and(|d| Instant::now() >= d);
-        if self.expired || depth == 0 || s.phase == Phase::GameOver {
-            return self.leaf(s, board, me);
+    fn node(&mut self, s: &GameState, depth: u32, alpha: f64, beta: f64) -> f64 {
+        if depth == 0 || s.phase == Phase::GameOver || self.expired() {
+            return self.scorer.score(&ObserverView::of(s, self.me), self.board);
         }
         let actions = candidates(s, &rules::generate(s));
-        self.best(s, board, me, &actions, depth, alpha, beta).0
+        self.best(s, &actions, depth, alpha, beta).0
     }
 
     /// The best of `actions` for whoever is to move, and its value.
-    #[allow(clippy::too_many_arguments)]
     fn best(
         &mut self,
         s: &GameState,
-        board: &Board,
-        me: u8,
         actions: &[Action],
         depth: u32,
         mut alpha: f64,
         mut beta: f64,
     ) -> (f64, Action) {
-        let maximizing = s.current == me;
+        let maximizing = s.current == self.me;
         let mut best = (
             if maximizing {
                 f64::NEG_INFINITY
@@ -97,7 +93,7 @@ impl<S: Score> ExpectiAlphaBetaBot<S> {
             actions[0],
         );
         for &a in actions {
-            let v = self.edge(s, board, me, a, depth, alpha, beta);
+            let v = self.edge(s, a, depth, alpha, beta);
             if maximizing {
                 if v > best.0 {
                     best = (v, a);
@@ -117,18 +113,8 @@ impl<S: Score> ExpectiAlphaBetaBot<S> {
     }
 
     /// Expected value of one action.
-    #[allow(clippy::too_many_arguments)]
-    fn edge(
-        &mut self,
-        s: &GameState,
-        board: &Board,
-        me: u8,
-        a: Action,
-        depth: u32,
-        alpha: f64,
-        beta: f64,
-    ) -> f64 {
-        let children = outcomes(s, board, a, me);
+    fn edge(&mut self, s: &GameState, a: Action, depth: u32, alpha: f64, beta: f64) -> f64 {
+        let children = outcomes(s, self.board, a, self.me);
         let (alpha, beta) = if children.len() == 1 || self.catanatron_pruning {
             (alpha, beta)
         } else {
@@ -136,12 +122,12 @@ impl<S: Score> ExpectiAlphaBetaBot<S> {
         };
         let mut total = 0.0;
         for (p, mut next) in children {
-            resolve_discards(&mut next, board);
+            resolve_discards(&mut next, self.board);
             let v = if is_continuation(next.phase) {
                 let actions = candidates(&next, &rules::generate(&next));
-                self.best(&next, board, me, &actions, depth, alpha, beta).0
+                self.best(&next, &actions, depth, alpha, beta).0
             } else {
-                self.node(&next, board, me, depth - 1, alpha, beta)
+                self.node(&next, depth - 1, alpha, beta)
             };
             total += p * v;
         }
@@ -156,26 +142,30 @@ impl<S: Score> Search for ExpectiAlphaBetaBot<S> {
         }
         let s = FromView.sample(view, board, &mut self.rng);
         let actions = candidates(&s, la);
-        let me = view.seat;
-        let search = |bot: &mut Self, depth| {
+        let mut tree = Tree {
+            board,
+            scorer: &mut self.scorer,
+            me: view.seat,
+            catanatron_pruning: self.catanatron_pruning,
+            deadline: None,
+        };
+        let search = |tree: &mut Tree<S>, depth| {
             let (lo, hi) = (f64::NEG_INFINITY, f64::INFINITY);
-            bot.best(&s, board, me, &actions, depth, lo, hi).1
+            tree.best(&s, &actions, depth, lo, hi).1
         };
         let Some(budget) = self.time_budget else {
-            let a = search(self, self.depth.max(1));
-            return index_of(la, a);
+            return index_of(la, search(&mut tree, self.depth.max(1)));
         };
         let deadline = Instant::now() + budget;
-        let mut a = search(self, 1);
-        (self.deadline, self.expired) = (Some(deadline), false);
+        let mut a = search(&mut tree, 1);
+        tree.deadline = Some(deadline);
         for depth in 2..=MAX_DEPTH {
-            let deeper = search(self, depth);
-            if self.expired || Instant::now() >= deadline {
+            let deeper = search(&mut tree, depth);
+            if tree.expired() {
                 break;
             }
             a = deeper;
         }
-        (self.deadline, self.expired) = (None, false);
         index_of(la, a)
     }
 }

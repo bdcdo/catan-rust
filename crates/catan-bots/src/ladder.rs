@@ -69,9 +69,6 @@ struct Timed {
 
 impl Policy for Timed {
     fn choose(&mut self, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32 {
-        if la.count() == 1 {
-            return self.bot.choose(s, board, la, n);
-        }
         let start = Instant::now();
         let choice = self.bot.choose(s, board, la, n);
         self.clock.busy += start.elapsed();
@@ -156,8 +153,7 @@ pub fn run(m: Match, threads: usize) -> Result {
             .into_iter()
             .map(|w| w.join().expect("a game panicked"))
             .fold(Tally::default(), |mut a, b| {
-                a.stats.decisions += b.stats.decisions;
-                a.stats.stalemates += b.stats.stalemates;
+                a.stats.merge(&b.stats);
                 a.wins += b.wins;
                 a.busy += b.busy;
                 a.challenger.add(b.challenger);
@@ -170,7 +166,7 @@ pub fn run(m: Match, threads: usize) -> Result {
         games: m.games,
         wins: total.wins,
         stalemates: total.stats.stalemates,
-        decisions_per_game: total.stats.decisions as f64 / n as f64,
+        decisions_per_game: total.stats.decisions_per_game(),
         per_game: total.busy / u32::try_from(n).unwrap_or(u32::MAX),
         challenger_per_decision: total.challenger.mean(),
         field_per_decision: total.field.mean(),

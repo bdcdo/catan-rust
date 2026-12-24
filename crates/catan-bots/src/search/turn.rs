@@ -13,7 +13,7 @@ use catan_obs::ObserverView;
 
 use super::{Determinizer, FromView, Search};
 use crate::chance::{candidates, index_of, outcomes, resolve_discards};
-use crate::eval::Evaluator;
+use crate::eval::{Evaluator, Score};
 
 #[derive(Clone, Copy, Debug)]
 pub struct TurnConfig {
@@ -57,6 +57,19 @@ impl<E: Evaluator> TurnSearchBot<E> {
     }
 }
 
+impl<E: Evaluator, D: Determinizer> TurnSearchBot<E, D> {
+    /// The same bot, sampling its worlds with `determinizer`: a
+    /// [`BeliefTracker`](catan_obs::BeliefTracker) fed the game's events, say.
+    pub fn with_determinizer<T: Determinizer>(self, determinizer: T) -> TurnSearchBot<E, T> {
+        TurnSearchBot {
+            config: self.config,
+            evaluator: self.evaluator,
+            determinizer,
+            rng: self.rng,
+        }
+    }
+}
+
 /// One decision in one world.
 struct Lookahead<'a, E> {
     board: &'a Board,
@@ -72,14 +85,14 @@ struct Lookahead<'a, E> {
 
 impl<E: Evaluator> Lookahead<'_, E> {
     fn leaf(&mut self, s: &GameState) -> f64 {
-        let view = ObserverView::of(s, self.me);
-        f64::from(self.evaluator.value(&view, self.board)[self.me as usize])
+        self.evaluator
+            .score(&ObserverView::of(s, self.me), self.board)
     }
 
     /// The candidates worth trying, best prior first.
     fn shortlist(&mut self, s: &GameState, la: &LegalActions) -> Vec<Action> {
         let view = ObserverView::of(s, self.me);
-        let priors = self.evaluator.evaluate(&view, self.board, la).priors;
+        let priors = self.evaluator.priors(&view, self.board, la);
         let mut ranked: Vec<(f32, Action)> = candidates(s, la)
             .into_iter()
             .map(|a| (priors[index_of(la, a) as usize], a))
@@ -160,12 +173,15 @@ impl<E: Evaluator, D: Determinizer> Search for TurnSearchBot<E, D> {
                 nodes: 0,
                 seen: HashMap::new(),
             };
+            let depth = self.config.max_depth.max(1);
             // The viewer's own actions are the same in every world, and so is
             // their order.
-            let shortlist = search.shortlist(&s, la);
-            let depth = self.config.max_depth.max(1);
             if totals.is_empty() {
-                totals = shortlist.iter().map(|&a| (a, 0.0)).collect();
+                totals = search
+                    .shortlist(&s, la)
+                    .into_iter()
+                    .map(|a| (a, 0.0))
+                    .collect();
             }
             for (a, total) in &mut totals {
                 // A fresh budget per root action, so that the last one tried

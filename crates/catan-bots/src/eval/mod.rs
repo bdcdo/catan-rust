@@ -33,6 +33,11 @@ pub trait Evaluator {
     /// when the two are the same seat.
     fn evaluate(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> Evaluation;
 
+    /// The priors alone, for expanding a node.
+    fn priors(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> Vec<f32> {
+        self.evaluate(view, board, la).priors
+    }
+
     /// The value vector alone, for leaves.
     fn value(&mut self, view: &ObserverView, board: &Board) -> [f32; N_PLAYERS] {
         self.evaluate(view, board, &LegalActions::EMPTY).value
@@ -83,17 +88,26 @@ impl Evaluator for HeuristicEvaluator {
         }
     }
 
+    fn priors(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> Vec<f32> {
+        priors::priors(view, board, la)
+    }
+
     fn value(&mut self, view: &ObserverView, board: &Board) -> [f32; N_PLAYERS] {
         // Only the turn owner can win.
         if view.phase == Phase::GameOver {
             let winner = absolute_seat(view.seat, view.turn_owner) as usize;
             return std::array::from_fn(|p| if p == winner { 1.0 } else { 0.0 });
         }
-        let z: [f64; N_PLAYERS] =
-            std::array::from_fn(|p| score(&extract(view, board, p), &self.weights));
-        let top = z.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let exp = z.map(|x| (x - top).exp());
-        let sum: f64 = exp.iter().sum();
-        exp.map(|x| (x / sum) as f32)
+        let z = std::array::from_fn(|p| score(&extract(view, board, p), &self.weights));
+        softmax(z).map(|x| x as f32)
     }
+}
+
+/// The value head's last step: the seats' scores, in log-odds, as
+/// probabilities of winning.
+pub fn softmax(z: [f64; N_PLAYERS]) -> [f64; N_PLAYERS] {
+    let top = z.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let exp = z.map(|x| (x - top).exp());
+    let sum: f64 = exp.iter().sum();
+    exp.map(|x| x / sum)
 }

@@ -13,6 +13,8 @@ use catan_core::topology::*;
 use catan_core::{Board, N_PLAYERS};
 use catan_obs::{ObserverView, SeatView, relative_seat};
 
+use crate::chance::dice_ways;
+
 /// Catanatron's `TRANSLATE_VARIETY`: a new resource is worth four production
 /// points.
 const TRANSLATE_VARIETY: f64 = 4.0;
@@ -76,8 +78,10 @@ pub fn extract(view: &ObserverView, board: &Board, seat: usize) -> Features {
     }
 
     let (hand_synergy, vp_cards) = if own {
-        let hand = view.hand;
-        (synergy(hand), f64::from(view.devs[VICTORY_POINT as usize]))
+        (
+            synergy(view.hand),
+            f64::from(view.devs[VICTORY_POINT as usize]),
+        )
     } else {
         (0.0, 0.0)
     };
@@ -99,7 +103,7 @@ pub fn extract(view: &ObserverView, board: &Board, seat: usize) -> Features {
     }
 }
 
-fn public(view: &ObserverView, seat: usize) -> &SeatView {
+pub(super) fn public(view: &ObserverView, seat: usize) -> &SeatView {
     &view.seats[usize::from(relative_seat(view.seat, seat as u8))]
 }
 
@@ -114,8 +118,7 @@ fn synergy(hand: [u8; N_RESOURCES]) -> f64 {
 
 /// `number_probability`, accumulated in 36ths the way theirs is.
 fn probability(number: u8) -> f64 {
-    let ways = 6u8.saturating_sub(number.abs_diff(7));
-    (0..ways).fold(0.0, |p, _| p + 1.0 / 36.0)
+    (0..dice_ways(number)).fold(0.0, |p, _| p + 1.0 / 36.0)
 }
 
 /// Expected cards per roll, per resource, for one seat: cities count twice and

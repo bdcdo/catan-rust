@@ -96,6 +96,18 @@ impl<E: Evaluator> SoIsmctsBot<E> {
 }
 
 impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
+    /// The same bot, sampling its worlds with `determinizer`: a
+    /// [`BeliefTracker`](catan_obs::BeliefTracker) fed the game's events, say.
+    pub fn with_determinizer<T: Determinizer>(self, determinizer: T) -> SoIsmctsBot<E, T> {
+        SoIsmctsBot {
+            config: self.config,
+            evaluator: self.evaluator,
+            determinizer,
+            rng: self.rng,
+            arena: self.arena,
+        }
+    }
+
     /// The child of `parent` for each of `actions`, adding any that are missing
     /// with priors from the point of view of the seat to move.
     fn children(
@@ -120,7 +132,7 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
                 None
             } else {
                 let view = ObserverView::of(s, s.current);
-                Some(self.evaluator.evaluate(&view, board, la).priors)
+                Some(self.evaluator.priors(&view, board, la))
             };
             for (slot, &a) in found.iter_mut().zip(actions) {
                 if *slot != NIL {

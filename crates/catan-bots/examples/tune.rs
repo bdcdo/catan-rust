@@ -10,7 +10,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use catan_bots::bot::{AnyBot, Kind, Seated};
-use catan_bots::eval::{extract, score};
+use catan_bots::eval::{extract, score, softmax};
 use catan_bots::search::{SoIsmctsBot, TurnSearchBot};
 use catan_bots::{HeuristicEvaluator, ValueWeights};
 use catan_core::policy::Policy;
@@ -103,14 +103,12 @@ fn loss(data: &[(Row, usize)], w: &[f64; N]) -> (f64, [f64; N]) {
     let mut total = 0.0;
     let mut grad = [0.0; N];
     for (row, winner) in data {
-        let z: [f64; N_PLAYERS] =
-            std::array::from_fn(|p| row[p].iter().zip(w).map(|(x, w)| x * w).sum());
-        let top = z.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let exp = z.map(|z| (z - top).exp());
-        let sum: f64 = exp.iter().sum();
-        total -= (exp[*winner] / sum).ln();
+        let odds = softmax(std::array::from_fn(|p| {
+            row[p].iter().zip(w).map(|(x, w)| x * w).sum()
+        }));
+        total -= odds[*winner].ln();
         for p in 0..N_PLAYERS {
-            let err = exp[p] / sum - f64::from(p == *winner);
+            let err = odds[p] - f64::from(p == *winner);
             for k in 0..N {
                 grad[k] += err * row[p][k];
             }

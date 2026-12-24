@@ -74,13 +74,14 @@ pub fn outcomes(s: &GameState, board: &Board, a: Action, observer: u8) -> Vec<(f
     }
 }
 
-/// Ways to throw each sum with two dice, from 2 to 12.
-const DICE_WAYS: [u8; 11] = [1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1];
+/// Ways to throw `sum` with two dice, out of 36. Zero for the desert's 0.
+pub(crate) fn dice_ways(sum: u8) -> u8 {
+    6u8.saturating_sub(sum.abs_diff(7))
+}
 
 fn roll_outcomes(s: &GameState, board: &Board) -> Vec<(f64, GameState)> {
     (2u8..=12)
-        .zip(DICE_WAYS)
-        .map(|(roll, ways)| {
+        .map(|roll| {
             let mut next = *s;
             next.turn_flags |= flags::ROLLED;
             if roll == 7 {
@@ -90,7 +91,7 @@ fn roll_outcomes(s: &GameState, board: &Board) -> Vec<(f64, GameState)> {
                 production::distribute(&mut next, board, roll);
                 next.phase = Phase::Main;
             }
-            (f64::from(ways) / 36.0, next)
+            (f64::from(dice_ways(roll)) / 36.0, next)
         })
         .collect()
 }
