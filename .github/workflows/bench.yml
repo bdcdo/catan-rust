@@ -46,8 +46,6 @@ jobs:
   # themselves, so nothing is compared across runs: this job builds the base
   # and the head and measures both, turn about, on the one machine it is on.
   # What it can and cannot tell apart is under "Benchmarks in CI" in README.md.
-  # Like the gate, it blocks on the default branch and only reports on a pull
-  # request.
   criterion:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -75,15 +73,14 @@ jobs:
           CRITERION_HOME: ${{ runner.temp }}/criterion
         run: |
           lscpu | grep 'Model name'
-          for dir in ../base .; do
+          declare -A tree=([base]=../base [head]=.)
+          for dir in "${tree[@]}"; do
             (cd "$dir" && cargo bench -p catan-core --locked --no-run)
           done
           for round in $(seq 20); do
             echo "round $round"
             for side in base head; do
-              dir=.
-              if [ "$side" = base ]; then dir=../base; fi
-              (cd "$dir" && cargo bench -p catan-core --locked -- --save-baseline "$side-$round" \
+              (cd "${tree[$side]}" && cargo bench -p catan-core --locked -- --save-baseline "$side-$round" \
                 --noplot --warm-up-time 0.1 --measurement-time 0.2 --nresamples 1000) > round.log 2>&1 \
                 || { cat round.log; exit 1; }
             done

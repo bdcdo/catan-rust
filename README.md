@@ -281,10 +281,11 @@ Known limits:
   case would raise a false alert; that should be rare, not impossible.
 - The converse: the slowdown above costs `playout` only 7%, and it is the
   microbenchmarks that catch it.
-- The benchmarks measure positions from a seeded game. A change to the rules or
-  to board generation makes the base and the head time different positions, and
-  a position the game never reaches is skipped without notice: since the ports
-  moved (#46), that is `apply/city`.
+- Each side runs its own benchmarks on positions from a seeded game. A change to
+  the benchmarks, the rules or board generation makes the base and the head time
+  different work, and longer games move `playout/random_4p_games`. A position
+  the game never reaches is skipped without notice: since the ports moved (#46),
+  that is `apply/city`.
 - A red run is not repeated: the next push is compared with the slow code, so
   somebody has to act on the first one.
 - Only `catan-core` is measured. CI does not run the `catan-bots` and `catan-nn`
