@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use catan_bots::bot::Kind;
+use catan_bots::search::MctsConfig;
 use catan_core::action::ACTION_SPACE;
 use catan_core::policy::RandomPolicy;
 use catan_core::{Board, sim::play_many};
@@ -25,11 +27,15 @@ fn net(arch: Arch, width: u32, layers: u32) -> Network {
     Network::random(header, 5).unwrap()
 }
 
+fn value() -> Seat {
+    Seat::Bot(Kind::Value.into())
+}
+
 fn config(num_envs: usize) -> Config {
     Config {
         num_envs,
         seed: 11,
-        lineup: [Seat::Agent, Seat::Random, Seat::Heuristic, Seat::Random],
+        lineup: [Seat::Agent, Seat::Random, value(), Seat::Random],
         shuffle_seats: true,
         auto_reset: true,
         settings: Settings::default(),
@@ -324,14 +330,14 @@ fn simulate_batch_is_the_engine_loop_and_tracks_players() {
     );
     assert_eq!(batch.player_wins, batch.stats.winners);
 
-    let lineup = [Seat::Heuristic, Seat::Random, Seat::Random, Seat::Random];
+    let lineup = [value(), Seat::Random, Seat::Random, Seat::Random];
     let batch = simulate_batch(&lineup, 200, 1, true, &Settings::default());
     assert_eq!(batch.stats.games, 200);
     assert_eq!(batch.stats.stalemates, 0);
     assert_eq!(batch.player_wins.iter().sum::<u64>(), 200);
     assert!(
         batch.player_wins[0] > 150,
-        "the heuristic should crush random play, won {} of 200",
+        "the value bot should crush random play, won {} of 200",
         batch.player_wins[0]
     );
 }
@@ -358,4 +364,66 @@ fn player_names_who_is_to_act_even_after_a_reset() {
         games > 8,
         "never checked a decision made right after a reset"
     );
+}
+
+/// Every bot and the search with a checkpoint: the games are the same on any
+/// number of threads.
+#[test]
+fn bot_seats_do_not_depend_on_the_thread_count() {
+    let net = Arc::new(net(Arch::Gnn, 8, 1));
+    let searching = [
+        "alphabeta:depth=1",
+        "turn:node_budget=40,max_depth=3",
+        "mcts:iterations=16",
+    ]
+    .map(|text| Seat::Bot(text.parse().unwrap()));
+    let [alphabeta, turn, mcts] = searching;
+    let net_search = Seat::NetSearch {
+        net,
+        config: MctsConfig {
+            iterations: 8,
+            ..MctsConfig::default()
+        },
+    };
+    let lineups = [
+        [value(), alphabeta, turn, mcts],
+        [
+            Seat::Bot(Kind::First.into()),
+            Seat::Bot(Kind::Random.into()),
+            Seat::Bot(Kind::Weighted.into()),
+            net_search.clone(),
+        ],
+    ];
+    let settings = Settings {
+        max_actions: 300,
+        ..Settings::default()
+    };
+    for lineup in &lineups {
+        let play = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| simulate_batch(lineup, 4, 9, true, &settings))
+        };
+        assert_eq!(play(1), play(4));
+    }
+
+    let run = |threads| {
+        let mut run = Run::new(Config {
+            lineup: [
+                Seat::Agent,
+                value(),
+                lineups[0][3].clone(),
+                net_search.clone(),
+            ],
+            n_threads: Some(threads),
+            ..config(4)
+        });
+        for _ in 0..40 {
+            run.step();
+        }
+        (*run.env.outcome(3), run.obs, run.mask)
+    };
+    assert_eq!(run(1), run(4));
 }

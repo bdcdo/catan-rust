@@ -35,7 +35,7 @@ def main():
     cores = os.cpu_count()
     print(f"{cores} CPUs\n")
     print("simulate_batch, 10 000 games")
-    for name in ("random", "heuristic"):
+    for name in ("random", "value"):
         for threads in sorted({1, 2, 4, 8, cores}):
             if threads > cores:
                 continue
@@ -47,8 +47,11 @@ def main():
             )
 
     print("\nVecEnv, 1024 envs, agent decisions/s inside step()")
-    for name in ("random", "heuristic"):
+    for name in ("random", "value"):
         print(f"  {name:9} opponents: {vecenv([name] * 3, 1024, 200):>10,.0f}")
+    for name, envs, steps in (("alphabeta", 64, 10), ("turn", 64, 10), ("mcts", 64, 3)):
+        rate = vecenv([name] * 3, envs, steps)
+        print(f"  {name:9} opponents: {rate:>10,.0f}")
     for width, layers, arch in ((256, 2, "mlp"), (64, 6, "gnn")):
         net = catan_py.Network.random(arch, width=width, layers=layers)
         rate = vecenv([net] * 3, 256, 10)

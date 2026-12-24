@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use catan_bots::BotSpec;
 use catan_bots::search::MctsConfig;
 use catan_core::action::ACTION_SPACE;
 use catan_core::sim::MAX_ACTIONS;
@@ -136,14 +137,57 @@ fn network_seat(net: Arc<catan_nn::Network>, temperature: f32) -> PyResult<Seat>
 /// read and held once.
 type Loaded = Vec<(PathBuf, Arc<catan_nn::Network>)>;
 
-/// `"agent"`, `"random"`, `"heuristic"`, a `.ctnn` path, a `Network`, or
-/// `(path or Network, temperature)`.
+/// A `catan-bots` bot, whose games must not depend on the machine's speed.
+fn parse_bot(text: &str, mcts: MctsConfig) -> PyResult<BotSpec> {
+    let spec = BotSpec::parse(text, mcts).map_err(|e| {
+        value_err(format!(
+            "unknown player {text:?}: {e}; or agent, or a .ctnn path"
+        ))
+    })?;
+    if spec.wall_clock() {
+        return Err(value_err(format!(
+            "{text:?}: time_ms is a wall-clock budget, so games would not repeat; \
+             use iterations (mcts) or depth (alphabeta)"
+        )));
+    }
+    Ok(spec)
+}
+
+/// `(bot, path or Network)`: the bot searches with the checkpoint as its
+/// evaluator.
+fn search_seat(bot: &str, evaluator: &Bound<'_, PyAny>, loaded: &mut Loaded) -> PyResult<Seat> {
+    // A tuple would be a seat with a temperature, which a search has no use for.
+    let net = match evaluator.cast::<PyTuple>() {
+        Err(_) => match parse_seat(evaluator, loaded)? {
+            Seat::Net { net, .. } => Some(net),
+            _ => None,
+        },
+        Ok(_) => None,
+    }
+    .ok_or_else(|| value_err("a bot's evaluator is a Network or a .ctnn path"))?;
+    let mcts = MctsConfig {
+        c_puct: NETWORK_C_PUCT,
+        ..MctsConfig::default()
+    };
+    match parse_bot(bot, mcts)? {
+        BotSpec::Mcts(config) => Ok(Seat::NetSearch { net, config }),
+        _ => Err(value_err(format!(
+            "{bot:?} takes no checkpoint: only mcts does"
+        ))),
+    }
+}
+
+/// `"agent"`, a `catan-bots` bot, a `.ctnn` path, a `Network`,
+/// `(path or Network, temperature)`, or `(bot, path or Network)`.
 fn parse_seat(spec: &Bound<'_, PyAny>, loaded: &mut Loaded) -> PyResult<Seat> {
     if let Ok((inner, temperature)) = spec.extract::<(Bound<'_, PyAny>, f32)>() {
         return match parse_seat(&inner, loaded)? {
             Seat::Net { net, .. } => network_seat(net, temperature),
             _ => Err(value_err("only a checkpoint takes a temperature")),
         };
+    }
+    if let Ok((bot, evaluator)) = spec.extract::<(String, Bound<'_, PyAny>)>() {
+        return search_seat(&bot, &evaluator, loaded);
     }
     if let Ok(network) = spec.cast::<PyNetwork>() {
         return network_seat(network.get().net.clone(), 1.0);
@@ -155,7 +199,6 @@ fn parse_seat(spec: &Bound<'_, PyAny>, loaded: &mut Loaded) -> PyResult<Seat> {
     match name.to_str() {
         Some("agent") => Ok(Seat::Agent),
         Some("random") => Ok(Seat::Random),
-        Some("heuristic") => Ok(Seat::Heuristic),
         _ if name.extension().is_some_and(|e| e == "ctnn") => {
             let net = match loaded.iter().find(|(path, _)| *path == name) {
                 Some((_, net)) => net.clone(),
@@ -167,9 +210,11 @@ fn parse_seat(spec: &Bound<'_, PyAny>, loaded: &mut Loaded) -> PyResult<Seat> {
             };
             network_seat(net, 1.0)
         }
-        _ => Err(value_err(format!(
-            "unknown player {name:?}: expected agent, random, heuristic or a .ctnn path"
-        ))),
+        Some("heuristic") => Err(value_err(
+            "\"heuristic\" is no longer a player: use \"value\", catan-bots' one-ply bot",
+        )),
+        Some(text) => Ok(Seat::Bot(parse_bot(text, MctsConfig::default())?)),
+        None => Err(value_err(format!("not a player: {name:?}"))),
     }
 }
 
@@ -253,8 +298,10 @@ fn parse_evaluator(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Evaluator> {
     if spec.extract::<(Bound<'_, PyAny>, f32)>().is_ok() {
         return Err(value_err("an evaluator takes no temperature"));
     }
+    if spec.extract::<String>().is_ok_and(|s| s == "heuristic") {
+        return Ok(Evaluator::Here(Judge::Heuristic));
+    }
     match parse_seat(spec, &mut Loaded::new())? {
-        Seat::Heuristic => Ok(Evaluator::Here(Judge::Heuristic)),
         Seat::Net { net, .. } => Ok(Evaluator::Here(Judge::Net(net))),
         _ => Err(value_err(
             "evaluator must be \"heuristic\", a callable, a Network or a .ctnn path",

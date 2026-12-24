@@ -31,7 +31,7 @@ def test_shapes_and_shared_memory():
 
 
 def test_step_fills_the_same_arrays_and_episodes_finish():
-    env = catan_py.VecEnv(32, seed=2, opponents=["random", "heuristic", "random"])
+    env = catan_py.VecEnv(32, seed=2, opponents=["random", "value", "random"])
     obs, _ = env.reset()
     flat, mask = obs["flat"], obs["action_mask"]
     rng = np.random.default_rng(0)
@@ -97,7 +97,7 @@ def test_checkpoint_opponents_and_forward(tmp_path):
     net = catan_py.Network.random("gnn", width=16, layers=2, seed=3)
     path = tmp_path / "net.ctnn"
     net.save(path)
-    env = catan_py.VecEnv(4, opponents=[path, (str(path), 0.0), "heuristic"])
+    env = catan_py.VecEnv(4, opponents=[path, (str(path), 0.0), "value"])
     obs, _ = env.reset()
     rng = np.random.default_rng(2)
     for _ in range(50):
@@ -133,10 +133,63 @@ def test_every_board_mode_deals_its_own_boards():
 
 
 def test_simulate_batch():
-    players = ["heuristic", "random", "random", "random"]
+    players = ["value", "random", "random", "random"]
     one = catan_py.simulate_batch(players, 200, seed=4, n_threads=1)
     many = catan_py.simulate_batch(players, 200, seed=4, n_threads=4)
     assert one == many
     assert one["games"] == 200 and one["stalemates"] == 0
     assert sum(one["player_wins"]) == 200
     assert one["player_wins"][0] > 150
+
+
+def test_every_bot_sits_by_name_with_a_budget(tmp_path):
+    net = catan_py.Network.random("gnn", width=8, layers=1, seed=1)
+    path = tmp_path / "net.ctnn"
+    net.save(path)
+    bots = [
+        "first",
+        "random",
+        "weighted",
+        "value",
+        "alphabeta:depth=1",
+        "turn:node_budget=40,max_depth=3",
+        "mcts:iterations=8,c_puct=1.0",
+        ("mcts:iterations=4", net),
+        ("mcts:iterations=4", str(path)),
+    ]
+    for i in range(0, len(bots), 3):
+        players = ["random", *bots[i : i + 3]]
+        one = catan_py.simulate_batch(players, 2, seed=5, n_threads=1, max_actions=200)
+        many = catan_py.simulate_batch(players, 2, seed=5, n_threads=4, max_actions=200)
+        assert one == many, players
+        env = catan_py.VecEnv(2, opponents=bots[i : i + 3])
+        obs, _ = env.reset()
+        rng = np.random.default_rng(3)
+        for _ in range(5):
+            env.step(legal_actions(obs["action_mask"], rng))
+
+
+@pytest.mark.parametrize(
+    "player, why",
+    [
+        ("heuristic", "use .value."),
+        ("minimax", "unknown bot"),
+        ("value:depth=2", "no parameter"),
+        ("mcts:iterations=0", "at least 1"),
+        ("mcts:time_ms=5", "wall-clock"),
+        (("value", "net.ctnn"), "No such file|os error"),
+        (("mcts", "value"), "evaluator is a Network"),
+        (("mcts", 0.5), "only a checkpoint takes a temperature"),
+    ],
+)
+def test_players_that_are_refused(player, why):
+    with pytest.raises(ValueError, match=why):
+        catan_py.VecEnv(1, opponents=[player, "random", "random"])
+
+
+def test_only_mcts_takes_a_checkpoint():
+    net = catan_py.Network.random("gnn", width=8, layers=1)
+    with pytest.raises(ValueError, match="only mcts"):
+        catan_py.VecEnv(1, opponents=[("alphabeta", net), "random", "random"])
+    with pytest.raises(ValueError, match="evaluator is a Network"):
+        catan_py.VecEnv(1, opponents=[("mcts", (net, 0.5)), "random", "random"])

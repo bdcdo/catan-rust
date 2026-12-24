@@ -156,6 +156,10 @@ impl Kind {
         }
     }
 
+    pub fn parse(name: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.name() == name)
+    }
+
     /// The bot with its default settings.
     pub fn build(self, seed: u64) -> AnyBot {
         match self {
@@ -171,6 +175,18 @@ impl Kind {
 }
 
 impl AnyBot {
+    pub fn kind(&self) -> Kind {
+        match self {
+            AnyBot::First(_) => Kind::First,
+            AnyBot::Random(_) => Kind::Random,
+            AnyBot::Weighted(_) => Kind::Weighted,
+            AnyBot::Value(_) => Kind::Value,
+            AnyBot::AlphaBeta(_) => Kind::AlphaBeta,
+            AnyBot::Turn(_) => Kind::Turn,
+            AnyBot::Mcts(_) => Kind::Mcts,
+        }
+    }
+
     /// Gives each decision of alpha-beta and MCTS this much wall-clock. The
     /// other bots do not search against a clock and are left as they are.
     pub fn set_time_budget(&mut self, budget: Duration) {

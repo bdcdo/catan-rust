@@ -152,7 +152,7 @@ games/s, the representation is wrong and no additional feature fixes it.
 crates/catan-core   the engine: tables, state, rules, generation, playout
 crates/catan-cli    driver binary: playout, dump, size  (perf and flamegraph need a real binary)
 crates/catan-obs    what one seat can know: view, card counting, determinization, GNN features
-crates/catan-bots   evaluator, search and the baseline ladder (docs/M4-bots.md)
+crates/catan-bots   evaluator, search, the bots by name and their ladder (docs/M4-bots.md)
 crates/catan-nn     pure-Rust inference for `.ctnn` checkpoints (FORMAT.md is the contract)
 crates/catan-py     the Python extension: batched VecEnv and parallel playouts
 crates/catan-arena  4-player evaluation: paired boards, SPRT, ratings, Open Seat Protocol
@@ -179,13 +179,13 @@ maturin develop --release --manifest-path crates/catan-py/Cargo.toml   # inside 
 import numpy as np, catan_py
 
 # 1024 games, one seat each driven from here; the rest advance inside Rust.
-env = catan_py.VecEnv(1024, seed=0, opponents=["heuristic", "random", "league/v3.ctnn"])
+env = catan_py.VecEnv(1024, seed=0, opponents=["value", "mcts:iterations=200", "league/v3.ctnn"])
 obs, info = env.reset()
 while training:
     actions = policy(obs["flat"], obs["action_mask"])   # int64, one per env
     obs, reward, done, info = env.step(actions)         # same arrays, refilled
 
-catan_py.simulate_batch(["a.ctnn", "b.ctnn", "heuristic", "random"], 10_000, seed=1)
+catan_py.simulate_batch(["a.ctnn", "b.ctnn", "alphabeta:depth=3", "value"], 100, seed=1)
 
 # IS-MCTS for the seat to act in each game: visit counts over the 296 actions.
 visits = env.search(simulations=600, evaluator="heuristic")   # or "net.ctnn", or a callable
@@ -196,19 +196,28 @@ inside. `catan_py.pyi` documents every array. Games finish and restart on their
 own, on a freshly shuffled board with the lineup dealt to new seats. For
 training, `board="random_tokens"` also shuffles the number tokens.
 
+A seat played in Rust is any `catan-bots` bot by name (`first`, `random`,
+`weighted`, `value`, `alphabeta`, `turn`, `mcts`), optionally with a search
+budget (`"turn:node_budget=200"`), or a checkpoint. `("mcts:iterations=100",
+"net.ctnn")` seats IS-MCTS judged by that checkpoint. The same seed gives the
+same games on any number of threads, so a wall-clock budget is refused.
+
 `crates/catan-py/bench.py`, on a shared 4-vCPU AMD EPYC VM:
 
 | what | measured |
 |---|---:|
 | 10 000 random games, 1 / 4 threads | 0.7–0.9 s / 0.24–0.26 s |
-| 10 000 heuristic games, 1 / 4 threads | 0.55–0.8 s / 0.19–0.21 s |
+| 10 000 `value` games, 1 / 4 threads | 17–18 s / 4.4–4.6 s |
 | `VecEnv` agent decisions/s, random opponents | 270k–420k |
-| `VecEnv` agent decisions/s, heuristic opponents | 230k–260k |
+| `VecEnv` agent decisions/s, `value` opponents | 38k–58k |
+| `VecEnv` agent decisions/s, `alphabeta` opponents | 5k–8k |
+| `VecEnv` agent decisions/s, `turn` / `mcts` opponents | 0.9k–1.5k / 0.5k–0.75k |
 | `VecEnv` agent decisions/s, MLP 256x2 opponents | 28k–51k |
 | `VecEnv` agent decisions/s, GNN 64x6 opponents | 4.7k–6k |
 
 Checkpoint opponents are bounded by the CPU forward pass, so a league of GNNs is
-some 50x slower than a league of rules. 8 cores were not available to measure.
+some 50x slower than random opponents; the search bots at their default budgets
+are slower still. 8 cores were not available to measure.
 The two checkpoint rows are newer than the others: see [PERF.md](PERF.md).
 
 ## Running

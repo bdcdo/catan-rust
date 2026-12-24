@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use catan_bots::Evaluator;
 use catan_bots::search::{MctsConfig, SoIsmctsBot};
+use catan_bots::{AnyBot, BotSpec, Evaluator, Search};
 use catan_core::action::{ACTION_SPACE, Action};
 use catan_core::event::apply_observed;
 use catan_core::policy::{Policy, RandomPolicy};
@@ -18,7 +18,7 @@ use catan_obs::{
     action_from_index, action_index, encode,
 };
 
-use crate::bots;
+use crate::search::{Local, NetEvaluator};
 
 pub const HEX_LEN: usize = N_HEXES * F_H;
 pub const VERTEX_LEN: usize = N_INTERSECTIONS * F_V;
@@ -37,11 +37,20 @@ pub enum Seat {
     Agent,
     /// Uniform over the legal actions.
     Random,
-    /// [`bots::choose`].
-    Heuristic,
+    /// One of `catan-bots`' bots. It samples what it cannot see from its view
+    /// alone, without card counting, as it does at any other table. A
+    /// [`wall-clock`](BotSpec::wall_clock) budget would make the games depend
+    /// on the machine.
+    Bot(BotSpec),
     /// A `.ctnn` checkpoint. `temperature == 0` plays the argmax; above it, a
     /// sample from the softmax of the masked logits at that temperature.
     Net { net: Arc<Network>, temperature: f32 },
+    /// IS-MCTS judged by a checkpoint, counting cards as the checkpoint's
+    /// observations do. It plays the most visited action.
+    NetSearch {
+        net: Arc<Network>,
+        config: MctsConfig,
+    },
 }
 
 /// The four players of a lineup, in the order they were configured. Which
@@ -126,8 +135,16 @@ pub struct Table {
     seats: [Seat; N_PLAYERS],
     /// Card counting, only for the seats that look at an observation.
     trackers: [Option<BeliefTracker>; N_PLAYERS],
-    random: [RandomPolicy; N_PLAYERS],
+    chairs: [Chair; N_PLAYERS],
     rng: u64,
+}
+
+/// What a seat played inside Rust keeps from one decision to the next.
+#[derive(Clone)]
+struct Chair {
+    random: RandomPolicy,
+    /// For [`Seat::Bot`].
+    bot: Option<Box<AnyBot>>,
 }
 
 struct NetScratch {
@@ -213,7 +230,19 @@ impl Table {
         let state = GameState::new(seed, &board);
         let seats: [Seat; N_PLAYERS] = std::array::from_fn(|s| lineup[players[s] as usize].clone());
         let trackers = std::array::from_fn(|s| {
-            matches!(seats[s], Seat::Agent | Seat::Net { .. }).then(|| BeliefTracker::new(s as u8))
+            matches!(
+                seats[s],
+                Seat::Agent | Seat::Net { .. } | Seat::NetSearch { .. }
+            )
+            .then(|| BeliefTracker::new(s as u8))
+        });
+        let mut random = RandomPolicy::seats(seed).into_iter();
+        let chairs = std::array::from_fn(|s| Chair {
+            random: random.next().expect("one per seat"),
+            bot: match seats[s] {
+                Seat::Bot(spec) => Some(Box::new(spec.build(mix(mix(seed, 4), s as u64)))),
+                _ => None,
+            },
         });
         Table {
             board,
@@ -223,7 +252,7 @@ impl Table {
             players,
             seats,
             trackers,
-            random: RandomPolicy::seats(seed),
+            chairs,
             rng: rng::seed_state(mix(seed, 2)),
         }
     }
@@ -272,7 +301,7 @@ impl Table {
                     &self.board,
                     &la,
                     self.trackers[seat].as_ref(),
-                    &mut self.random[seat],
+                    &mut self.chairs[seat],
                     &mut self.rng,
                 )
             };
@@ -292,8 +321,7 @@ impl Table {
     ) -> [f32; ACTION_SPACE] {
         let seat = self.state.current;
         let tracker = self.trackers[seat as usize].expect("an agent seat has a tracker");
-        let mut bot = SoIsmctsBot::new(seed, evaluator).with_determinizer(tracker);
-        bot.config = config;
+        let mut bot = searcher(config, seed, tracker, evaluator);
         let view = ObserverView::of(&self.state, seat);
         let visits = bot.visits(&view, &self.board, &self.legal);
         let mut out = [0.0; ACTION_SPACE];
@@ -328,6 +356,18 @@ impl Table {
     }
 }
 
+/// IS-MCTS for a seat that counts cards.
+fn searcher<E: Evaluator>(
+    config: MctsConfig,
+    seed: u64,
+    tracker: BeliefTracker,
+    evaluator: E,
+) -> SoIsmctsBot<E, BeliefTracker> {
+    let mut bot = SoIsmctsBot::new(seed, evaluator).with_determinizer(tracker);
+    bot.config = config;
+    bot
+}
+
 /// The action of a seat played inside Rust. It is handed the seat's view and
 /// not the table, so no kind of seat can read what it may not see.
 fn decide(
@@ -336,13 +376,16 @@ fn decide(
     board: &Board,
     la: &LegalActions,
     tracker: Option<&BeliefTracker>,
-    random: &mut RandomPolicy,
+    chair: &mut Chair,
     rng: &mut u64,
 ) -> Action {
     match kind {
         Seat::Agent => unreachable!("agent decisions come from outside"),
-        Seat::Random => la.select(random.choose(view, board, la, la.count())),
-        Seat::Heuristic => bots::choose(view, board, la, rng),
+        Seat::Random => la.select(chair.random.choose(view, board, la, la.count())),
+        Seat::Bot(_) => {
+            let bot = chair.bot.as_mut().expect("a bot seat has a bot");
+            la.select(bot.decide(&view.into(), board, la))
+        }
         Seat::Net { net, temperature } => NET.with_borrow_mut(|s| {
             let tracker = tracker.expect("a network seat has a tracker");
             // Checkpoints play with whatever the engine allows.
@@ -352,15 +395,26 @@ fn decide(
             let i = pick(&s.out.policy, &s.mask, *temperature, rng);
             action_from_index(i, view.seat())
         }),
+        Seat::NetSearch { net, config } => {
+            let tracker = *tracker.expect("a network seat has a tracker");
+            let seed = mix(u64::from(rng::next_u32(rng)), u64::from(rng::next_u32(rng)));
+            let mut broken = false;
+            let evaluator = NetEvaluator::new(Local::new(net.clone()), &mut broken);
+            let k = searcher(*config, seed, tracker, evaluator).decide(&view.into(), board, la);
+            // Loading refuses weights that are not finite, so only an overflow
+            // gets here, and the move it chose means nothing.
+            assert!(!broken, "the checkpoint returned a NaN or an infinity");
+            la.select(k)
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use catan_bots::HeuristicEvaluator;
+    use catan_bots::bot::Kind;
 
     use super::*;
-    use crate::search::{Local, NetEvaluator};
 
     #[test]
     fn pick_only_returns_legal_indices() {
@@ -405,7 +459,7 @@ mod tests {
             players: real.players,
             seats: real.seats.clone(),
             trackers,
-            random: real.random.clone(),
+            chairs: real.chairs.clone(),
             rng: real.rng,
         }
     }
@@ -417,7 +471,6 @@ mod tests {
         let net = Arc::new(Network::random(encoder_header(Arch::Gnn, 8, 1, 16), 3).unwrap());
         let kinds = [
             Seat::Random,
-            Seat::Heuristic,
             Seat::Net {
                 net: net.clone(),
                 temperature: 0.0,
@@ -450,7 +503,7 @@ mod tests {
                             &t.board,
                             &t.legal,
                             t.trackers[me].as_ref(),
-                            &mut t.random[me],
+                            &mut t.chairs[me],
                             &mut t.rng,
                         )
                     });
@@ -474,6 +527,76 @@ mod tests {
         // knows a rival's whole hand, and then the new deal is the old one.
         assert!(
             changed > positions / 4,
+            "only {changed} of {positions} positions were actually reshuffled"
+        );
+    }
+
+    /// The same gate for every `catan-bots` bot and for the search with a
+    /// checkpoint, at a sample of positions: they are too slow for all of them.
+    #[test]
+    fn bot_seats_ignore_hidden_cards() {
+        let net = Arc::new(Network::random(encoder_header(Arch::Gnn, 8, 1, 16), 3).unwrap());
+        let budgets = [
+            "alphabeta:depth=1",
+            "turn:node_budget=40,max_depth=3",
+            "mcts:iterations=32",
+        ];
+        let cheap = [Kind::First, Kind::Random, Kind::Weighted, Kind::Value];
+        let mut kinds: Vec<Seat> = cheap.map(|k| Seat::Bot(k.into())).to_vec();
+        kinds.extend(budgets.map(|text| Seat::Bot(text.parse().unwrap())));
+        kinds.push(Seat::NetSearch {
+            net,
+            config: MctsConfig {
+                iterations: 32,
+                ..MctsConfig::default()
+            },
+        });
+        let lineup = [Seat::Agent, Seat::Agent, Seat::Agent, Seat::Agent];
+        let settings = Settings::default();
+        let mut random = rng::seed_state(7);
+        let (mut positions, mut changed) = (0, 0);
+        for game in 0..4 {
+            let mut real = Table::new(game, &lineup, [0, 1, 2, 3], &settings);
+            let mut decisions = 0;
+            while real.advance(&settings, None) && decisions < 1200 {
+                decisions += 1;
+                if decisions % 17 == 0 {
+                    let me = real.state.current as usize;
+                    let mut other = reshuffled(&real, &mut random);
+                    positions += 1;
+                    changed += usize::from(
+                        other.state.players.map(|p| (p.hand, p.devs))
+                            != real.state.players.map(|p| (p.hand, p.devs)),
+                    );
+                    for (i, kind) in kinds.iter().enumerate() {
+                        let chosen = [&mut real, &mut other].map(|t| {
+                            let mut chair = t.chairs[me].clone();
+                            if let Seat::Bot(spec) = kind {
+                                chair.bot = Some(Box::new(spec.build(decisions)));
+                            }
+                            let mut rng = decisions;
+                            decide(
+                                kind,
+                                PlayerView::new(&t.state, me as u8),
+                                &t.board,
+                                &t.legal,
+                                t.trackers[me].as_ref(),
+                                &mut chair,
+                                &mut rng,
+                            )
+                        });
+                        assert_eq!(
+                            chosen[0], chosen[1],
+                            "kind {i}, game {game} decision {decisions}"
+                        );
+                    }
+                }
+                let k = rng::below(&mut random, real.legal.count());
+                real.apply(real.legal.select(k));
+            }
+        }
+        assert!(
+            changed > positions / 3,
             "only {changed} of {positions} positions were actually reshuffled"
         );
     }
@@ -508,7 +631,9 @@ mod tests {
                     // Other generators too: a search that drew on the table's
                     // own would answer differently here.
                     let mut other = reshuffled(&real, &mut random);
-                    other.random = RandomPolicy::seats(!game);
+                    for (chair, random) in other.chairs.iter_mut().zip(RandomPolicy::seats(!game)) {
+                        chair.random = random;
+                    }
                     other.rng = 0;
                     positions += 1;
                     changed += usize::from(
