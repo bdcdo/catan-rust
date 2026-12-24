@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use catan_bots::BotSpec;
+use catan_bots::bot::Kind;
 use catan_bots::search::MctsConfig;
 use catan_core::action::ACTION_SPACE;
 use catan_core::sim::MAX_ACTIONS;
@@ -140,9 +141,11 @@ type Loaded = Vec<(PathBuf, Arc<catan_nn::Network>)>;
 /// A `catan-bots` bot, whose games must not depend on the machine's speed.
 fn parse_bot(text: &str, mcts: MctsConfig) -> PyResult<BotSpec> {
     let spec = BotSpec::parse(text, mcts).map_err(|e| {
-        value_err(format!(
-            "unknown player {text:?}: {e}; or agent, or a .ctnn path"
-        ))
+        let name = text.split(':').next().unwrap_or(text);
+        value_err(match Kind::parse(name) {
+            Some(_) => e,
+            None => format!("unknown player {text:?}: {e}; or agent, or a .ctnn path"),
+        })
     })?;
     if spec.wall_clock() {
         return Err(value_err(format!(
@@ -153,18 +156,27 @@ fn parse_bot(text: &str, mcts: MctsConfig) -> PyResult<BotSpec> {
     Ok(spec)
 }
 
+/// The hand-written evaluator, which has a name instead of a checkpoint.
+fn names_heuristic(spec: &Bound<'_, PyAny>) -> bool {
+    spec.extract::<String>().is_ok_and(|s| s == "heuristic")
+}
+
 /// `(bot, path or Network)`: the bot searches with the checkpoint as its
 /// evaluator.
 fn search_seat(bot: &str, evaluator: &Bound<'_, PyAny>, loaded: &mut Loaded) -> PyResult<Seat> {
-    // A tuple would be a seat with a temperature, which a search has no use for.
-    let net = match evaluator.cast::<PyTuple>() {
-        Err(_) => match parse_seat(evaluator, loaded)? {
-            Seat::Net { net, .. } => Some(net),
-            _ => None,
-        },
-        Ok(_) => None,
+    if names_heuristic(evaluator) {
+        return Err(value_err(format!(
+            "{bot:?} already uses the heuristic evaluator: name it on its own"
+        )));
     }
-    .ok_or_else(|| value_err("a bot's evaluator is a Network or a .ctnn path"))?;
+    // A tuple would be a seat with a temperature, which a search has no use for.
+    let seat = match evaluator.cast::<PyTuple>() {
+        Ok(_) => None,
+        Err(_) => Some(parse_seat(evaluator, loaded)?),
+    };
+    let Some(Seat::Net { net, .. }) = seat else {
+        return Err(value_err("a bot's evaluator is a Network or a .ctnn path"));
+    };
     let mcts = MctsConfig {
         c_puct: NETWORK_C_PUCT,
         ..MctsConfig::default()
@@ -298,7 +310,7 @@ fn parse_evaluator(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Evaluator> {
     if spec.extract::<(Bound<'_, PyAny>, f32)>().is_ok() {
         return Err(value_err("an evaluator takes no temperature"));
     }
-    if spec.extract::<String>().is_ok_and(|s| s == "heuristic") {
+    if names_heuristic(spec) {
         return Ok(Evaluator::Here(Judge::Heuristic));
     }
     match parse_seat(spec, &mut Loaded::new())? {
@@ -390,7 +402,12 @@ impl PyVecEnv {
         let flat = flat.as_slice_mut()?;
         let mask = mask.as_slice_mut()?;
         let env = &mut self.env;
-        py.detach(|| f(env, flat, mask)).map_err(value_err)?;
+        // A panic unwinds through here and leaves games half advanced, so
+        // `step` asks for a `reset` after one.
+        let started = std::mem::replace(&mut self.started, false);
+        let result = py.detach(|| f(env, flat, mask));
+        self.started = started;
+        result.map_err(value_err)?;
         self.write_info(py)
     }
 

@@ -1,5 +1,7 @@
 """Smoke tests of the built extension: `maturin develop --release`, then `pytest`."""
 
+import zlib
+
 import numpy as np
 import pytest
 
@@ -175,10 +177,11 @@ def test_every_bot_sits_by_name_with_a_budget(tmp_path):
         ("heuristic", "use .value."),
         ("minimax", "unknown bot"),
         ("value:depth=2", "no parameter"),
-        ("mcts:iterations=0", "at least 1"),
+        ("mcts:iterations=0", "^mcts: iterations must be"),
         ("mcts:time_ms=5", "wall-clock"),
         (("value", "net.ctnn"), "No such file|os error"),
         (("mcts", "value"), "evaluator is a Network"),
+        (("mcts", "heuristic"), "already uses the heuristic"),
         (("mcts", 0.5), "only a checkpoint takes a temperature"),
     ],
 )
@@ -193,3 +196,23 @@ def test_only_mcts_takes_a_checkpoint():
         catan_py.VecEnv(1, opponents=[("alphabeta", net), "random", "random"])
     with pytest.raises(ValueError, match="evaluator is a Network"):
         catan_py.VecEnv(1, opponents=[("mcts", (net, 0.5)), "random", "random"])
+
+
+def test_a_search_that_overflows_asks_for_a_reset(tmp_path):
+    path = tmp_path / "huge.ctnn"
+    catan_py.Network.random("gnn", width=8, layers=1).save(path)
+    data = bytearray(path.read_bytes())
+    data[64:] = np.full((len(data) - 64) // 4, 3e38, np.float32).tobytes()
+    data[56:60] = zlib.crc32(data[64:], zlib.crc32(data[:56])).to_bytes(4, "little")
+    path.write_bytes(data)
+    # The agent sits first, so the checkpoint only moves inside `step`.
+    env = catan_py.VecEnv(2, opponents=[("mcts:iterations=4", path)] * 3, shuffle_seats=False)
+    obs, _ = env.reset()
+    rng = np.random.default_rng(0)
+    with pytest.raises(BaseException, match="NaN or an infinity"):
+        for _ in range(4):
+            env.step(legal_actions(obs["action_mask"], rng))
+    with pytest.raises(RuntimeError, match="reset"):
+        env.step(legal_actions(obs["action_mask"], rng))
+    obs, info = env.reset()
+    assert (info["seat"] == 0).all()

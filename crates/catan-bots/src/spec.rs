@@ -16,8 +16,11 @@
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::bot::{AnyBot, Kind};
-use crate::search::{ExpectiAlphaBetaBot, MctsConfig, TurnConfig};
+use crate::bot::{AnyBot, FirstBot, Kind, RandomBot, WeightedRandomBot};
+use crate::eval::{HeuristicEvaluator, ValueWeights};
+use crate::search::{
+    ExpectiAlphaBetaBot, MctsConfig, SoIsmctsBot, TurnConfig, TurnSearchBot, ValueFunctionBot,
+};
 
 /// Which bot, and how much it may search.
 #[derive(Clone, Copy, Debug)]
@@ -114,7 +117,7 @@ impl BotSpec {
         match (self, key) {
             (BotSpec::AlphaBeta { depth, .. }, "depth") => *depth = count(key, value)?,
             (BotSpec::AlphaBeta { time_budget, .. }, "time_ms") => *time_budget = millis()?,
-            (BotSpec::Turn(c), "top_k") => c.top_k = count::<u32>(key, value)? as usize,
+            (BotSpec::Turn(c), "top_k") => c.top_k = count(key, value)?,
             (BotSpec::Turn(c), "max_depth") => c.max_depth = count(key, value)?,
             (BotSpec::Turn(c), "node_budget") => c.node_budget = count(key, value)?,
             (BotSpec::Turn(c), "worlds") => c.worlds = count(key, value)?,
@@ -156,17 +159,29 @@ impl BotSpec {
 
     /// The bot, drawing on its own generator seeded with `seed`.
     pub fn build(&self, seed: u64) -> AnyBot {
-        let mut bot = self.kind().build(seed);
-        match (&mut bot, self) {
-            (AnyBot::AlphaBeta(b), &BotSpec::AlphaBeta { depth, time_budget }) => {
-                b.depth = depth;
-                b.time_budget = time_budget;
+        let heuristic = HeuristicEvaluator::default;
+        match *self {
+            BotSpec::First => AnyBot::First(FirstBot),
+            BotSpec::Random => AnyBot::Random(RandomBot::new(seed)),
+            BotSpec::Weighted => AnyBot::Weighted(WeightedRandomBot::new(seed)),
+            BotSpec::Value => AnyBot::Value(ValueFunctionBot::new(seed, ValueWeights::CATANATRON)),
+            BotSpec::AlphaBeta { depth, time_budget } => {
+                let mut bot = ExpectiAlphaBetaBot::new(seed);
+                bot.depth = depth;
+                bot.time_budget = time_budget;
+                AnyBot::AlphaBeta(bot)
             }
-            (AnyBot::Turn(b), &BotSpec::Turn(config)) => b.config = config,
-            (AnyBot::Mcts(b), &BotSpec::Mcts(config)) => b.config = config,
-            _ => {}
+            BotSpec::Turn(config) => {
+                let mut bot = TurnSearchBot::new(seed, heuristic());
+                bot.config = config;
+                AnyBot::Turn(bot)
+            }
+            BotSpec::Mcts(config) => {
+                let mut bot = SoIsmctsBot::new(seed, heuristic());
+                bot.config = config;
+                AnyBot::Mcts(bot)
+            }
         }
-        bot
     }
 }
 
@@ -179,7 +194,6 @@ mod tests {
         for kind in Kind::ALL {
             let spec: BotSpec = kind.name().parse().unwrap();
             assert_eq!(spec.kind(), kind);
-            assert_eq!(spec.build(1).kind(), kind);
             assert!(!spec.wall_clock());
         }
     }

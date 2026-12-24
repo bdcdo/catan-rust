@@ -32,11 +32,16 @@ FLAT_DIM: int
 #   alphabeta: depth (2)
 #   turn:      top_k (6), max_depth (6), node_budget (600), worlds (1)
 #   mcts:      iterations (600), c_puct (0.6, or 1.5 with a checkpoint)
-# as in "mcts:iterations=200,c_puct=1.0". A wall-clock `time_ms` is refused, so
+# as in "mcts:iterations=200,c_puct=1.0". ("random" on its own is the engine's
+# uniform policy, the same play as the bot's.) A wall-clock `time_ms` is refused, so
 # that the same seed gives the same games on any machine and thread count.
 #
 # A bot sees what its seat sees. Named bots sample the hidden cards from that
 # alone; (mcts, checkpoint) also counts cards, as `VecEnv.search` does.
+#
+# Loading refuses weights that are not finite. A checkpoint that still overflows
+# while (mcts, checkpoint) searches with it raises `PanicException`, and the
+# VecEnv needs a `reset` before the next `step`.
 Player = Any
 
 class Network:

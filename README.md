@@ -207,7 +207,7 @@ same games on any number of threads, so a wall-clock budget is refused.
 | what | measured |
 |---|---:|
 | 10 000 random games, 1 / 4 threads | 0.7–0.9 s / 0.24–0.26 s |
-| 10 000 `value` games, 1 / 4 threads | 17–18 s / 4.4–4.6 s |
+| 10 000 `value` games, 1 / 4 threads | 17–19 s / 4.4–5.8 s |
 | `VecEnv` agent decisions/s, random opponents | 270k–420k |
 | `VecEnv` agent decisions/s, `value` opponents | 38k–58k |
 | `VecEnv` agent decisions/s, `alphabeta` opponents | 5k–8k |
@@ -216,9 +216,10 @@ same games on any number of threads, so a wall-clock budget is refused.
 | `VecEnv` agent decisions/s, GNN 64x6 opponents | 4.7k–6k |
 
 Checkpoint opponents are bounded by the CPU forward pass, so a league of GNNs is
-some 50x slower than random opponents; the search bots at their default budgets
+some 50x slower than random opponents; `turn` and `mcts` at their default budgets
 are slower still. 8 cores were not available to measure.
-The two checkpoint rows are newer than the others: see [PERF.md](PERF.md).
+The rows were not all measured in one session: see [PERF.md](PERF.md) for the
+checkpoint ones.
 
 ## Running
 

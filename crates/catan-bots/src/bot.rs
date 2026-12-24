@@ -8,8 +8,9 @@ use catan_core::policy::Policy;
 use catan_core::{Board, LegalActions, PlayerView};
 use catan_obs::ObserverView;
 
-use crate::eval::{HeuristicEvaluator, ValueWeights};
+use crate::eval::HeuristicEvaluator;
 use crate::search::{ExpectiAlphaBetaBot, Search, SoIsmctsBot, TurnSearchBot, ValueFunctionBot};
+use crate::spec::BotSpec;
 
 /// Adapts a [`Search`] to the engine's `Policy`: the borrowed view is copied
 /// into the value a search keeps.
@@ -162,31 +163,11 @@ impl Kind {
 
     /// The bot with its default settings.
     pub fn build(self, seed: u64) -> AnyBot {
-        match self {
-            Kind::First => AnyBot::First(FirstBot),
-            Kind::Random => AnyBot::Random(RandomBot::new(seed)),
-            Kind::Weighted => AnyBot::Weighted(WeightedRandomBot::new(seed)),
-            Kind::Value => AnyBot::Value(ValueFunctionBot::new(seed, ValueWeights::CATANATRON)),
-            Kind::AlphaBeta => AnyBot::AlphaBeta(ExpectiAlphaBetaBot::new(seed)),
-            Kind::Turn => AnyBot::Turn(TurnSearchBot::new(seed, HeuristicEvaluator::default())),
-            Kind::Mcts => AnyBot::Mcts(SoIsmctsBot::new(seed, HeuristicEvaluator::default())),
-        }
+        BotSpec::from(self).build(seed)
     }
 }
 
 impl AnyBot {
-    pub fn kind(&self) -> Kind {
-        match self {
-            AnyBot::First(_) => Kind::First,
-            AnyBot::Random(_) => Kind::Random,
-            AnyBot::Weighted(_) => Kind::Weighted,
-            AnyBot::Value(_) => Kind::Value,
-            AnyBot::AlphaBeta(_) => Kind::AlphaBeta,
-            AnyBot::Turn(_) => Kind::Turn,
-            AnyBot::Mcts(_) => Kind::Mcts,
-        }
-    }
-
     /// Gives each decision of alpha-beta and MCTS this much wall-clock. The
     /// other bots do not search against a clock and are left as they are.
     pub fn set_time_budget(&mut self, budget: Duration) {

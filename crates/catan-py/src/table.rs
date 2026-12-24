@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use catan_bots::search::{MctsConfig, SoIsmctsBot};
-use catan_bots::{AnyBot, BotSpec, Evaluator, Search};
+use catan_bots::{BotSpec, Evaluator, Search};
 use catan_core::action::{ACTION_SPACE, Action};
 use catan_core::event::apply_observed;
 use catan_core::policy::{Policy, RandomPolicy};
@@ -135,16 +135,8 @@ pub struct Table {
     seats: [Seat; N_PLAYERS],
     /// Card counting, only for the seats that look at an observation.
     trackers: [Option<BeliefTracker>; N_PLAYERS],
-    chairs: [Chair; N_PLAYERS],
+    random: [RandomPolicy; N_PLAYERS],
     rng: u64,
-}
-
-/// What a seat played inside Rust keeps from one decision to the next.
-#[derive(Clone)]
-struct Chair {
-    random: RandomPolicy,
-    /// For [`Seat::Bot`].
-    bot: Option<Box<AnyBot>>,
 }
 
 struct NetScratch {
@@ -236,14 +228,6 @@ impl Table {
             )
             .then(|| BeliefTracker::new(s as u8))
         });
-        let mut random = RandomPolicy::seats(seed).into_iter();
-        let chairs = std::array::from_fn(|s| Chair {
-            random: random.next().expect("one per seat"),
-            bot: match seats[s] {
-                Seat::Bot(spec) => Some(Box::new(spec.build(mix(mix(seed, 4), s as u64)))),
-                _ => None,
-            },
-        });
         Table {
             board,
             state,
@@ -252,7 +236,7 @@ impl Table {
             players,
             seats,
             trackers,
-            chairs,
+            random: RandomPolicy::seats(seed),
             rng: rng::seed_state(mix(seed, 2)),
         }
     }
@@ -301,7 +285,7 @@ impl Table {
                     &self.board,
                     &la,
                     self.trackers[seat].as_ref(),
-                    &mut self.chairs[seat],
+                    &mut self.random[seat],
                     &mut self.rng,
                 )
             };
@@ -356,6 +340,11 @@ impl Table {
     }
 }
 
+/// A seed for one decision's search.
+fn next_seed(rng: &mut u64) -> u64 {
+    mix(u64::from(rng::next_u32(rng)), u64::from(rng::next_u32(rng)))
+}
+
 /// IS-MCTS for a seat that counts cards.
 fn searcher<E: Evaluator>(
     config: MctsConfig,
@@ -376,14 +365,16 @@ fn decide(
     board: &Board,
     la: &LegalActions,
     tracker: Option<&BeliefTracker>,
-    chair: &mut Chair,
+    random: &mut RandomPolicy,
     rng: &mut u64,
 ) -> Action {
     match kind {
         Seat::Agent => unreachable!("agent decisions come from outside"),
-        Seat::Random => la.select(chair.random.choose(view, board, la, la.count())),
-        Seat::Bot(_) => {
-            let bot = chair.bot.as_mut().expect("a bot seat has a bot");
+        Seat::Random => la.select(random.choose(view, board, la, la.count())),
+        // A bot keeps nothing but its generator from one decision to the next,
+        // so none is held: a search tree per seat of every env adds up.
+        Seat::Bot(spec) => {
+            let mut bot = spec.build(next_seed(rng));
             la.select(bot.decide(&view.into(), board, la))
         }
         Seat::Net { net, temperature } => NET.with_borrow_mut(|s| {
@@ -397,7 +388,7 @@ fn decide(
         }),
         Seat::NetSearch { net, config } => {
             let tracker = *tracker.expect("a network seat has a tracker");
-            let seed = mix(u64::from(rng::next_u32(rng)), u64::from(rng::next_u32(rng)));
+            let seed = next_seed(rng);
             let mut broken = false;
             let evaluator = NetEvaluator::new(Local::new(net.clone()), &mut broken);
             let k = searcher(*config, seed, tracker, evaluator).decide(&view.into(), board, la);
@@ -459,7 +450,7 @@ mod tests {
             players: real.players,
             seats: real.seats.clone(),
             trackers,
-            chairs: real.chairs.clone(),
+            random: real.random.clone(),
             rng: real.rng,
         }
     }
@@ -503,7 +494,7 @@ mod tests {
                             &t.board,
                             &t.legal,
                             t.trackers[me].as_ref(),
-                            &mut t.chairs[me],
+                            &mut t.random[me],
                             &mut t.rng,
                         )
                     });
@@ -531,6 +522,41 @@ mod tests {
         );
     }
 
+    /// Random games, stopped at a sample of positions: the searches are too
+    /// slow to run at all of them. `check` gets the game, the same game with
+    /// everything the acting seat cannot see dealt again, and the game and
+    /// decision numbers.
+    fn at_sampled_positions(seed: u64, mut check: impl FnMut(&mut Table, &mut Table, u64, u64)) {
+        let lineup = [Seat::Agent, Seat::Agent, Seat::Agent, Seat::Agent];
+        let settings = Settings::default();
+        let mut random = rng::seed_state(seed);
+        let (mut positions, mut changed) = (0, 0);
+        for game in 0..4 {
+            let mut real = Table::new(game, &lineup, [0, 1, 2, 3], &settings);
+            let mut decisions = 0;
+            while real.advance(&settings, None) && decisions < 1200 {
+                decisions += 1;
+                if decisions % 17 == 0 {
+                    let mut other = reshuffled(&real, &mut random);
+                    positions += 1;
+                    changed += usize::from(
+                        other.state.players.map(|p| (p.hand, p.devs))
+                            != real.state.players.map(|p| (p.hand, p.devs)),
+                    );
+                    check(&mut real, &mut other, game, decisions);
+                }
+                let k = rng::below(&mut random, real.legal.count());
+                real.apply(real.legal.select(k));
+            }
+        }
+        // Fewer than the bots' gate asks: card counting often knows a rival's
+        // whole hand, and then the new deal is the old one.
+        assert!(
+            changed > positions / 3,
+            "only {changed} of {positions} positions were actually reshuffled"
+        );
+    }
+
     /// The same gate for every `catan-bots` bot and for the search with a
     /// checkpoint, at a sample of positions: they are too slow for all of them.
     #[test]
@@ -551,54 +577,28 @@ mod tests {
                 ..MctsConfig::default()
             },
         });
-        let lineup = [Seat::Agent, Seat::Agent, Seat::Agent, Seat::Agent];
-        let settings = Settings::default();
-        let mut random = rng::seed_state(7);
-        let (mut positions, mut changed) = (0, 0);
-        for game in 0..4 {
-            let mut real = Table::new(game, &lineup, [0, 1, 2, 3], &settings);
-            let mut decisions = 0;
-            while real.advance(&settings, None) && decisions < 1200 {
-                decisions += 1;
-                if decisions % 17 == 0 {
-                    let me = real.state.current as usize;
-                    let mut other = reshuffled(&real, &mut random);
-                    positions += 1;
-                    changed += usize::from(
-                        other.state.players.map(|p| (p.hand, p.devs))
-                            != real.state.players.map(|p| (p.hand, p.devs)),
-                    );
-                    for (i, kind) in kinds.iter().enumerate() {
-                        let chosen = [&mut real, &mut other].map(|t| {
-                            let mut chair = t.chairs[me].clone();
-                            if let Seat::Bot(spec) = kind {
-                                chair.bot = Some(Box::new(spec.build(decisions)));
-                            }
-                            let mut rng = decisions;
-                            decide(
-                                kind,
-                                PlayerView::new(&t.state, me as u8),
-                                &t.board,
-                                &t.legal,
-                                t.trackers[me].as_ref(),
-                                &mut chair,
-                                &mut rng,
-                            )
-                        });
-                        assert_eq!(
-                            chosen[0], chosen[1],
-                            "kind {i}, game {game} decision {decisions}"
-                        );
-                    }
-                }
-                let k = rng::below(&mut random, real.legal.count());
-                real.apply(real.legal.select(k));
+        at_sampled_positions(7, |real, other, game, decisions| {
+            let me = real.state.current as usize;
+            for (i, kind) in kinds.iter().enumerate() {
+                let chosen = [&mut *real, &mut *other].map(|t| {
+                    let mut random = t.random[me].clone();
+                    let mut rng = decisions;
+                    decide(
+                        kind,
+                        PlayerView::new(&t.state, me as u8),
+                        &t.board,
+                        &t.legal,
+                        t.trackers[me].as_ref(),
+                        &mut random,
+                        &mut rng,
+                    )
+                });
+                assert_eq!(
+                    chosen[0], chosen[1],
+                    "kind {i}, game {game} decision {decisions}"
+                );
             }
-        }
-        assert!(
-            changed > positions / 3,
-            "only {changed} of {positions} positions were actually reshuffled"
-        );
+        });
     }
 
     /// Deal again everything the acting seat cannot see, give the dice another
@@ -607,8 +607,6 @@ mod tests {
     #[test]
     fn search_ignores_hidden_cards() {
         let net = Arc::new(Network::random(encoder_header(Arch::Gnn, 8, 1, 16), 3).unwrap());
-        let lineup = [Seat::Agent, Seat::Agent, Seat::Agent, Seat::Agent];
-        let settings = Settings::default();
         let config = MctsConfig {
             iterations: 48,
             time_budget: None,
@@ -620,46 +618,21 @@ mod tests {
             let forward = Local::new(net.clone());
             t.search(config, seed, NetEvaluator::new(forward, &mut broken))
         };
-        let mut random = rng::seed_state(5);
-        let (mut positions, mut changed) = (0, 0);
-        for game in 0..4 {
-            let mut real = Table::new(game, &lineup, [0, 1, 2, 3], &settings);
-            let mut decisions = 0;
-            while real.advance(&settings, None) && decisions < 1200 {
-                decisions += 1;
-                if decisions % 17 == 0 {
-                    // Other generators too: a search that drew on the table's
-                    // own would answer differently here.
-                    let mut other = reshuffled(&real, &mut random);
-                    for (chair, random) in other.chairs.iter_mut().zip(RandomPolicy::seats(!game)) {
-                        chair.random = random;
-                    }
-                    other.rng = 0;
-                    positions += 1;
-                    changed += usize::from(
-                        other.state.players.map(|p| (p.hand, p.devs))
-                            != real.state.players.map(|p| (p.hand, p.devs)),
-                    );
-                    assert_eq!(
-                        real.search(config, decisions, heuristic()),
-                        other.search(config, decisions, heuristic()),
-                        "heuristic, game {game} decision {decisions}"
-                    );
-                    assert_eq!(
-                        network(&real, decisions),
-                        network(&other, decisions),
-                        "network, game {game} decision {decisions}"
-                    );
-                }
-                let k = rng::below(&mut random, real.legal.count());
-                real.apply(real.legal.select(k));
-            }
-        }
-        // Fewer than the bots' gate asks: card counting often knows a rival's
-        // whole hand, and then the new deal is the old one.
-        assert!(
-            changed > positions / 3,
-            "only {changed} of {positions} positions were actually reshuffled"
-        );
+        at_sampled_positions(5, |real, other, game, decisions| {
+            // Other generators too: a search that drew on the table's own
+            // would answer differently here.
+            other.random = RandomPolicy::seats(!game);
+            other.rng = 0;
+            assert_eq!(
+                real.search(config, decisions, heuristic()),
+                other.search(config, decisions, heuristic()),
+                "heuristic, game {game} decision {decisions}"
+            );
+            assert_eq!(
+                network(real, decisions),
+                network(other, decisions),
+                "network, game {game} decision {decisions}"
+            );
+        });
     }
 }
