@@ -522,3 +522,35 @@ threads tell the same story).
 **Quantisation.** Rounding the weights alone, leaving all arithmetic in `f32`,
 already misses the 1e-5 tolerance against PyTorch (random 64x6 weights, largest
 output difference): `f16` 5.3e-5, `bf16` 4.4e-4, `int8` 1.1e-3.
+
+### On the Mac's GPU (MLX)
+
+`python/catan_train/mlx_eval.py` runs the BoardGNN from the same `.ctnn` on the
+GPU. Measured from Python on the A18 Pro (5 GPU cores, 8 GB; MLX 0.33.0, torch
+2.16.0), positions/s by positions per call, best of 3, with other processes
+running (load average 3 to 5). "Rust" is `catan_py.Network.forward`, which
+spreads a batch over the cores. Weights are random and inputs 82% zeros.
+
+| batch | MLX GPU, 64x6 | torch MPS, 64x6 | Rust, 64x6 | MLX GPU, 72x6 | torch MPS, 72x6 | Rust, 72x6 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1.1 k | 0.4 k | **1.8 k** | 1.0 k | 0.4 k | **1.5 k** |
+| 4 | 4.1 k | 1.1 k | **4.4 k** | **4.4 k** | 1.0 k | 3.2 k |
+| 8 | **7.3 k** | 1.9 k | 4.5 k | **6.6 k** | 1.9 k | 3.3 k |
+| 16 | **11.7 k** | 3.7 k | 5.5 k | **8.6 k** | 3.1 k | 4.2 k |
+| 32 | **13.7 k** | 4.9 k | 5.7 k | **10.1 k** | 6.4 k | 4.6 k |
+| 64 | **15.8 k** | 9.2 k | 6.2 k | **11.1 k** | 7.6 k | 4.6 k |
+| 128 | **16.7 k** | 9.8 k | 6.2 k | **11.4 k** | 8.4 k | 4.8 k |
+| 256 | **13.4 k** | 9.2 k | 6.2 k | **9.8 k** | 8.0 k | 4.7 k |
+| 512 | **12.7 k** | 7.9 k | 6.0 k | **9.4 k** | 6.5 k | 4.7 k |
+
+With the machine loaded by other work (load average 8 to 11), every column fell
+and MLX needed about 32 positions to pull clearly ahead.
+
+The graph is compiled once per batch size. The first call at a new size takes 3
+to 4 ms longer than the ones after it, so sizes need no padding. The largest
+difference from the Rust outputs on 512 positions was 1.4e-6.
+
+MLX keeps freed buffers, and after every batch size from 1 to 256 at 72x6 it was
+holding 5.4 GB. The evaluator limits that cache to 512 MB, under which 100 calls
+of random size run at 7.6 k to 8.2 k positions/s, against 4.1 k to 4.8 k
+without the limit.

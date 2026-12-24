@@ -4,7 +4,7 @@ A graph network over the board, trained in three stages, with a ledger of
 experiments under fixed budgets (issue #33).
 
 ```
-catan_train/    topology, actions, features, model, .ctnn export,
+catan_train/    topology, actions, features, model, .ctnn export, MLX evaluator,
                 imitation -> ppo -> exiter, environment interface
 experiments/    tiers, SPRT, seat-rotated evaluation, run, Modal runner, records/
 tests/          pytest
@@ -38,6 +38,14 @@ engine's.
   weights trained on it cannot be mistaken for real ones.
 - **Search.** `exiter.RootSearch` is one-ply PUCT, not SO-ISMCTS.
 - **Arena.** `experiments/evaluate.py` is a stopgap for `catan-arena` (#32).
+
+## Evaluating on a Mac's GPU
+
+`catan_train.mlx_eval.MlxEvaluator("weights.ctnn")` runs the same network on an
+Apple silicon GPU with MLX (`pip install -e '.[mlx]'`). It takes a batch of
+`VecEnv`'s `obs["flat"]` and returns what `catan_py.Network.forward` does, so
+either can evaluate a search's leaves. It pays from a few positions per call;
+alone, a position is faster on the CPU (figures in `PERF.md`).
 
 ## The model
 
