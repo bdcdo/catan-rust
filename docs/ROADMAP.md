@@ -69,7 +69,8 @@ ladder is published with board-level intervals.
 | #13 | turn search and SO-ISMCTS with belief-based determinization |
 
 **Gate:** search beats the alpha-beta baseline at equal time per move, by SPRT.
-The reference opponent of [BENCHMARK.md](BENCHMARK.md#ranking) is frozen here.
+The reference opponent of [BENCHMARK.md](BENCHMARK.md#ranking),
+`alphabeta:depth=2`, was frozen ahead of this gate.
 
 ### 3. Learning (System 1, then both)
 
