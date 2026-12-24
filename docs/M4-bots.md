@@ -143,29 +143,35 @@ the ports in the layout now called `shifted`, the only one there was then.
 
 ## Ladder
 
-One challenger against three copies of the field, seats and shuffled boards
-rotated, seed 1, 400 games per row. A fair share is 25%. Both tables were
-measured with the ports in the layout now called `shifted`; the commands below
-deal the classic positions, so they play other games.
+One challenger against three copies of the field. Each row is a `catan-arena`
+`duel` under [BENCHMARK.md](BENCHMARK.md): 2,500 boards, four games each,
+`--seed 1`. A fair share is 25%. Measured at `a9af1d2` on a 4-vCPU AMD EPYC VM.
+Earlier tables in this file came from a runner of their own, with other boards,
+the `shifted` ports and a `weighted` that also favoured roads, so they do not
+compare with these.
 
-| challenger | field (x3) | win % | Wilson 95% | decisions/game | ms/game |
+| challenger | field (x3) | win % | 95% by board | Elo from wins | ms/decision |
 |---|---|---:|---|---:|---:|
-| first | random | 1.2 | 0.5-2.9 | 432 | 0.2 |
-| weighted | random | 41.5 | 36.8-46.4 | 428 | 0.2 |
-| value | random | 100.0 | 99.0-100.0 | 142 | 0.6 |
-| value | weighted | 98.5 | 96.8-99.3 | 141 | 0.6 |
-| alphabeta | random | 100.0 | 99.0-100.0 | 126 | 3.8 |
-| alphabeta | weighted | 98.5 | 96.8-99.3 | 126 | 3.7 |
-| alphabeta | value | 31.5 | 27.1-36.2 | 213 | 4.6 |
-| turn | random | 100.0 | 99.0-100.0 | 115 | 30.6 |
-| turn | weighted | 99.0 | 97.5-99.6 | 117 | 31.7 |
-| turn | value | 64.0 | 59.2-68.6 | 209 | 56.9 |
-| turn | alphabeta | 49.2 | 44.4-54.1 | 186 | 59.1 |
-| mcts | random | 100.0 | 99.0-100.0 | 122 | 185.0 |
-| mcts | weighted | 100.0 | 99.0-100.0 | 121 | 172.6 |
-| mcts | value | 63.5 | 58.7-68.1 | 205 | 214.0 |
-| mcts | alphabeta | 52.0 | 47.1-56.9 | 182 | 222.8 |
-| mcts | turn | 22.8 | 18.9-27.1 | 256 | 358.4 |
+| first | random | 0.9 | 0.7-1.2 | -618 | 0.000 |
+| weighted | random | 45.8 | 45.0-46.6 | +162 | 0.000 |
+| value | random | 99.9 | 99.8-100.0 | +1391 | 0.011 |
+| value | weighted | 98.2 | 97.9-98.5 | +885 | 0.011 |
+| alphabeta | random | 99.9 | 99.9-100.0 | +1480 | 0.093 |
+| alphabeta | weighted | 99.1 | 98.9-99.3 | +1004 | 0.089 |
+| alphabeta | value | 32.8 | 31.9-33.6 | +66 | 0.090 |
+| turn | random | 100.0 | 100.0-100.0 | inf | 0.760 |
+| turn | weighted | 99.7 | 99.6-99.8 | +1188 | 0.748 |
+| turn | value | 62.7 | 61.8-63.7 | +281 | 1.163 |
+| turn | alphabeta | 53.3 | 52.4-54.3 | +214 | 1.168 |
+| mcts | random | 100.0 | 100.0-100.0 | inf | 4.139 |
+| mcts | weighted | 99.8 | 99.7-99.9 | +1270 | 3.794 |
+| mcts | value | 61.4 | 60.4-62.3 | +271 | 4.037 |
+| mcts | alphabeta | 52.8 | 51.8-53.8 | +210 | 5.414 |
+| mcts | turn | 23.9 | 23.1-24.6 | -11 | 5.041 |
+
+`ms/decision` is the challenger's mean, with four games running on four vCPUs.
+`inf` is every game won. Draws at the turn limit were 19 games of `first` and 6
+of `weighted` against `random`, and none elsewhere.
 
 These rungs do not get equal thinking time, so the table orders the bots as
 configured, not the algorithms.
@@ -174,25 +180,28 @@ configured, not the algorithms.
 
 `mcts` and `alphabeta` with the same time per decision (#13). Alpha-beta deepens
 one ply at a time and throws away the depth it could not finish, which costs it
-part of its budget.
+part of its budget. A wall-clock budget does not reproduce: the same seed plays
+other games on another run. These ran with `--threads 4` on a 4-vCPU VM.
 
 | ms per decision | games | `mcts` against 3 `alphabeta` | `alphabeta` against 3 `mcts` |
 |---:|---:|---|---|
-| 2 | 1000 | 46.5 (43.4-49.6) | 11.7 (9.9-13.8) |
-| 10 | 1000 | 53.1 (50.0-56.2) | 10.7 (8.9-12.8) |
-| 50 | 400 | 59.8 (54.9-64.4) | 7.8 (5.5-10.8) |
+| 2 | 1000 | 44.3 (41.5-47.1) | 12.9 (10.9-15.0) |
+| 10 | 1000 | 53.0 (50.0-56.1) | 9.5 (7.8-11.2) |
+| 50 | 400 | 53.5 (49.0-58.0) | 7.5 (5.0-10.0) |
 
-With equal time, `mcts` wins well over its share at every budget and the margin
-grows with the budget.
+With equal time, `mcts` wins well over its share at every budget. Its win rate
+rises from 2 to 10 ms and shows no further gain at 50 ms, while `alphabeta`'s
+against three `mcts` keeps falling.
 
-`ms/game` is one game on one thread, with four games running on a 4-vCPU VM.
-Four
-`alphabeta` seats at one table took 11.9 ms/game on a single thread (100 games),
-against the floor of 5 games/s in #8. The work is not identical to Catanatron's,
-so it is not a speedup figure.
+Four `alphabeta` seats at one table took about 14 ms/game on a single thread
+(100 games, the whole command timed), against the floor of 5 games/s in #8. The
+work is not identical to Catanatron's, so it is not a speedup figure.
 
 ```sh
-cargo run -p catan-bots --release --bin ladder -- --games 400 --seed 1
-cargo run -p catan-bots --release --bin ladder -- --budget-ms 10 mcts:alphabeta
+cargo run --release -p catan-arena -- duel --candidate mcts --baseline alphabeta \
+    --boards 2500 --seed 1
+# 100 boards at 50 ms.
+cargo run --release -p catan-arena -- duel --candidate mcts:time_ms=10 \
+    --baseline alphabeta:time_ms=10 --boards 250 --seed 1 --threads 4
 cargo bench -p catan-bots
 ```
