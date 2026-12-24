@@ -7,36 +7,42 @@
 //! A policy returns the *index* `k` of its choice, not an `Action`. That lets
 //! the caller assert `k < n` and makes it impossible for a policy to fabricate
 //! an illegal move.
+//!
+//! A policy is handed a [`PlayerView`], never the state: what its seat may not
+//! see has no path into the choice.
 
 use crate::board::Board;
 use crate::legal::LegalActions;
-use crate::state::{GameState, N_PLAYERS};
+use crate::state::N_PLAYERS;
+use crate::view::PlayerView;
 
 pub trait Policy {
-    fn choose(&mut self, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32;
+    /// The index into `la`, out of `n`, chosen by the seat whose view this is.
+    fn choose(&mut self, view: PlayerView<'_>, board: &Board, la: &LegalActions, n: u32) -> u32;
 }
 
 /// One policy per seat: an array when the four are the same type, a tuple when
-/// an A/B match seats different bots at one table.
+/// an A/B match seats different bots at one table. The view says whose turn to
+/// answer it is.
 pub trait Policies {
-    fn choose(&mut self, seat: u8, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32;
+    fn choose(&mut self, view: PlayerView<'_>, board: &Board, la: &LegalActions, n: u32) -> u32;
 }
 
 impl<P: Policy> Policies for [P; N_PLAYERS] {
     #[inline]
-    fn choose(&mut self, seat: u8, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32 {
-        self[seat as usize].choose(s, board, la, n)
+    fn choose(&mut self, view: PlayerView<'_>, board: &Board, la: &LegalActions, n: u32) -> u32 {
+        self[view.seat() as usize].choose(view, board, la, n)
     }
 }
 
 impl<A: Policy, B: Policy, C: Policy, D: Policy> Policies for (A, B, C, D) {
     #[inline]
-    fn choose(&mut self, seat: u8, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32 {
-        match seat {
-            0 => self.0.choose(s, board, la, n),
-            1 => self.1.choose(s, board, la, n),
-            2 => self.2.choose(s, board, la, n),
-            _ => self.3.choose(s, board, la, n),
+    fn choose(&mut self, view: PlayerView<'_>, board: &Board, la: &LegalActions, n: u32) -> u32 {
+        match view.seat() {
+            0 => self.0.choose(view, board, la, n),
+            1 => self.1.choose(view, board, la, n),
+            2 => self.2.choose(view, board, la, n),
+            _ => self.3.choose(view, board, la, n),
         }
     }
 }
@@ -69,7 +75,7 @@ impl RandomPolicy {
 
 impl Policy for RandomPolicy {
     #[inline]
-    fn choose(&mut self, _s: &GameState, _board: &Board, _la: &LegalActions, n: u32) -> u32 {
+    fn choose(&mut self, _: PlayerView<'_>, _: &Board, _: &LegalActions, n: u32) -> u32 {
         crate::rng::below(&mut self.rng, n)
     }
 }

@@ -18,7 +18,7 @@ use catan_core::legal::{LegalActions, flag};
 use catan_core::policy::Policy;
 use catan_core::rules::{self, frontier, production};
 use catan_core::state::{N_PLAYERS, SETUP_TURNS, flags};
-use catan_core::{Action, Board, GameState, Phase};
+use catan_core::{Action, Board, GameState, Phase, PlayerView};
 use serde_json::{Value, json};
 
 use crate::osp::{self, Remote};
@@ -255,7 +255,8 @@ pub fn play<P: Policy>(
                     0
                 } else {
                     let start = std::time::Instant::now();
-                    let k = policy.choose(&table.state, board, &la, choices);
+                    let view = PlayerView::new(&table.state, table.state.current);
+                    let k = policy.choose(view, board, &la, choices);
                     record.timing[seat as usize].add(start.elapsed());
                     k
                 };
@@ -374,7 +375,8 @@ mod tests {
         let mut policy = BuiltinKind::Random.build(1);
         while s.phase != Phase::Main {
             let la = rules::generate(&s);
-            let k = policy.choose(&s, &board, &la, la.count());
+            let view = PlayerView::new(&s, s.current);
+            let k = policy.choose(view, &board, &la, la.count());
             rules::apply(&mut s, &board, la.select(k));
         }
         let me = s.current as usize;
@@ -410,7 +412,8 @@ mod tests {
                     break;
                 }
                 let la = rules::generate(&s);
-                let action = la.select(policy.choose(&s, &board, &la, la.count()));
+                let view = PlayerView::new(&s, s.current);
+                let action = la.select(policy.choose(view, &board, &la, la.count()));
                 if action.kind() == K_ROLL {
                     let mut engine = s;
                     rules::apply(&mut engine, &board, action);
@@ -442,7 +445,8 @@ mod tests {
             let mut rolls = Vec::new();
             while rolls.len() < 40 {
                 let la = rules::generate(&table.state);
-                let k = policy.choose(&table.state, &board, &la, la.count());
+                let view = PlayerView::new(&table.state, table.state.current);
+                let k = policy.choose(view, &board, &la, la.count());
                 let action = la.select(k);
                 table.apply(action);
                 if action.kind() == K_ROLL {

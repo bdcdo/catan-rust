@@ -5,6 +5,7 @@ use crate::legal;
 use crate::policy::Policies;
 use crate::rules;
 use crate::state::{GameState, N_PHASES, N_PLAYERS, Phase};
+use crate::view::PlayerView;
 
 /// A game is abandoned after this many *actions*. Random play finishes in a few
 /// thousand; anything near this bound is a rules bug, not a long game.
@@ -240,7 +241,7 @@ pub fn play_game_capped<P: Policies>(
             if n == 1 {
                 0
             } else {
-                policies.choose(s.current, &s, board, &la, n)
+                policies.choose(PlayerView::new(&s, s.current), board, &la, n)
             }
         } else {
             0

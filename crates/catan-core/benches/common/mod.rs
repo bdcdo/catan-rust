@@ -11,6 +11,7 @@ use catan_core::action::Action;
 use catan_core::board::Board;
 use catan_core::legal::LegalActions;
 use catan_core::policy::{Policies, RandomPolicy};
+use catan_core::view::PlayerView;
 use catan_core::rules;
 use catan_core::state::{GameState, N_PHASES, Phase};
 
@@ -67,7 +68,7 @@ impl Corpus {
                 }
             }
 
-            let k = policies.choose(s.current, &s, &board, &la, n);
+            let k = policies.choose(PlayerView::new(&s, s.current), &board, &la, n);
             rules::apply(&mut s, &board, la.select(k));
             actions += 1;
         }

@@ -5,20 +5,20 @@ use std::time::Duration;
 
 use catan_core::action::*;
 use catan_core::policy::Policy;
-use catan_core::{Board, GameState, LegalActions};
+use catan_core::{Board, LegalActions, PlayerView};
 use catan_obs::ObserverView;
 
 use crate::eval::{HeuristicEvaluator, ValueWeights};
 use crate::search::{ExpectiAlphaBetaBot, Search, SoIsmctsBot, TurnSearchBot, ValueFunctionBot};
 
-/// Adapts a [`Search`] to the engine's `Policy`, which hands out the whole state.
-/// This is where the state is narrowed to a view.
+/// Adapts a [`Search`] to the engine's `Policy`: the borrowed view is copied
+/// into the value a search keeps.
 #[derive(Clone)]
 pub struct Seated<B>(pub B);
 
 impl<B: Search> Policy for Seated<B> {
-    fn choose(&mut self, s: &GameState, board: &Board, la: &LegalActions, _n: u32) -> u32 {
-        self.0.decide(&ObserverView::of(s, s.current), board, la)
+    fn choose(&mut self, view: PlayerView<'_>, board: &Board, la: &LegalActions, _n: u32) -> u32 {
+        self.0.decide(&view.into(), board, la)
     }
 }
 

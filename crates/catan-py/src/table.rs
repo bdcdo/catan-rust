@@ -11,7 +11,7 @@ use catan_core::event::apply_observed;
 use catan_core::policy::{Policy, RandomPolicy};
 use catan_core::sim::{MAX_ACTIONS, Stats};
 use catan_core::topology::{N_EDGES, N_HEXES, N_INTERSECTIONS};
-use catan_core::{Board, GameState, LegalActions, N_PLAYERS, Phase, rng, rules};
+use catan_core::{Board, GameState, LegalActions, N_PLAYERS, Phase, PlayerView, rng, rules};
 use catan_nn::{Arch, Header, Network, Observation, Output, Scratch};
 use catan_obs::{
     BeliefTracker, EncodeOptions, F_E, F_G, F_H, F_V, GraphObsMut, OBS_SCHEMA, ObserverView,
@@ -266,7 +266,15 @@ impl Table {
                 self.legal = la;
                 return true;
             } else {
-                self.choose(seat, &la, n)
+                decide(
+                    &self.seats[seat],
+                    PlayerView::new(&self.state, seat as u8),
+                    &self.board,
+                    &la,
+                    self.trackers[seat].as_ref(),
+                    &mut self.random[seat],
+                    &mut self.rng,
+                )
             };
             self.apply(a);
         }
@@ -318,34 +326,39 @@ impl Table {
             mask,
         );
     }
+}
 
-    fn choose(&mut self, seat: usize, la: &LegalActions, n: u32) -> Action {
-        match &self.seats[seat] {
-            Seat::Agent => unreachable!("agent decisions come from outside"),
-            Seat::Random => {
-                let k = self.random[seat].choose(&self.state, &self.board, la, n);
-                la.select(k)
-            }
-            Seat::Heuristic => bots::choose(&self.state, &self.board, la, &mut self.rng),
-            Seat::Net { net, temperature } => NET.with_borrow_mut(|s| {
-                let tracker = self.trackers[seat]
-                    .as_ref()
-                    .expect("a network seat has a tracker");
-                // Checkpoints play with whatever the engine allows.
-                encode_view(
-                    &ObserverView::of(&self.state, seat as u8),
-                    &self.board,
-                    tracker,
-                    false,
-                    &mut s.obs,
-                    &mut s.mask,
-                );
-                let obs = Observation::from_flat(net.header(), &s.obs);
-                net.forward(obs, &mut s.scratch, &mut s.out);
-                let i = pick(&s.out.policy, &s.mask, *temperature, &mut self.rng);
-                action_from_index(i, seat as u8)
-            }),
-        }
+/// The action of a seat played inside Rust. It is handed the seat's view and
+/// not the table, so no kind of seat can read what it may not see.
+fn decide(
+    kind: &Seat,
+    view: PlayerView<'_>,
+    board: &Board,
+    la: &LegalActions,
+    tracker: Option<&BeliefTracker>,
+    random: &mut RandomPolicy,
+    rng: &mut u64,
+) -> Action {
+    match kind {
+        Seat::Agent => unreachable!("agent decisions come from outside"),
+        Seat::Random => la.select(random.choose(view, board, la, la.count())),
+        Seat::Heuristic => bots::choose(view, board, la, rng),
+        Seat::Net { net, temperature } => NET.with_borrow_mut(|s| {
+            let tracker = tracker.expect("a network seat has a tracker");
+            // Checkpoints play with whatever the engine allows.
+            encode_view(
+                &view.into(),
+                board,
+                tracker,
+                false,
+                &mut s.obs,
+                &mut s.mask,
+            );
+            let obs = Observation::from_flat(net.header(), &s.obs);
+            net.forward(obs, &mut s.scratch, &mut s.out);
+            let i = pick(&s.out.policy, &s.mask, *temperature, rng);
+            action_from_index(i, view.seat())
+        }),
     }
 }
 
@@ -377,6 +390,90 @@ mod tests {
     }
 
     /// Deal again everything the acting seat cannot see, give the dice another
+    /// seed, and let the rivals' card counters remember the new deal.
+    fn reshuffled(real: &Table, random: &mut u64) -> Table {
+        let me = real.state.current as usize;
+        let view = ObserverView::of(&real.state, me as u8);
+        let tracker = real.trackers[me].expect("the seat to act counts cards");
+        let state = tracker.determinize(&view, &real.board, random);
+        let trackers = std::array::from_fn(|s| {
+            if s == me {
+                Some(tracker)
+            } else {
+                let theirs = ObserverView::of(&state, s as u8);
+                Some(BeliefTracker::from_view(&theirs))
+            }
+        });
+        Table {
+            board: real.board.clone(),
+            state,
+            legal: real.legal,
+            actions: real.actions,
+            players: real.players,
+            seats: real.seats.clone(),
+            trackers,
+            random: real.random.clone(),
+            rng: real.rng,
+        }
+    }
+
+    /// The gate of issue #20 for the seats played inside Rust: the choice does
+    /// not move when everything the seat cannot see does.
+    #[test]
+    fn seats_played_in_rust_ignore_hidden_cards() {
+        let net = Arc::new(Network::random(encoder_header(Arch::Gnn, 8, 1, 16), 3).unwrap());
+        let kinds = [
+            Seat::Random,
+            Seat::Heuristic,
+            Seat::Net {
+                net: net.clone(),
+                temperature: 0.0,
+            },
+            Seat::Net {
+                net,
+                temperature: 1.0,
+            },
+        ];
+        let mut random = rng::seed_state(6);
+        let (mut positions, mut changed) = (0, 0);
+        for game in 0..8 {
+            // Agents, so that every seat counts cards and `advance` stops at
+            // each decision for the test to make it.
+            let lineup = std::array::from_fn(|_| Seat::Agent);
+            let mut real = Table::new(game, &lineup, [0, 1, 2, 3], &Settings::default());
+            let mut decisions = 0;
+            while real.advance(&Settings::default(), None) && decisions < 1200 {
+                decisions += 1;
+                let me = real.state.current as usize;
+                let kind = &kinds[(me + game as usize) % kinds.len()];
+                let mut other = reshuffled(&real, &mut random);
+                let chosen = [&mut real, &mut other].map(|t| {
+                    decide(
+                        kind,
+                        PlayerView::new(&t.state, me as u8),
+                        &t.board,
+                        &t.legal,
+                        t.trackers[me].as_ref(),
+                        &mut t.random[me],
+                        &mut t.rng,
+                    )
+                });
+                assert_eq!(chosen[0], chosen[1], "game {game} decision {decisions}");
+                positions += 1;
+                changed += usize::from(
+                    other.state.players.map(|p| (p.hand, p.devs))
+                        != real.state.players.map(|p| (p.hand, p.devs)),
+                );
+                real.apply(chosen[0]);
+            }
+        }
+        assert!(
+            changed > positions / 3,
+            "only {changed} of {positions} positions were actually reshuffled"
+        );
+    }
+
+    /// Deal again everything the acting seat cannot see, give the dice another
     /// seed, and let the rivals' card counters remember the new deal: the
     /// search must answer exactly as before.
     #[test]
@@ -403,34 +500,12 @@ mod tests {
             while real.advance(&settings, None) && decisions < 1200 {
                 decisions += 1;
                 if decisions % 17 == 0 {
-                    let me = real.state.current as usize;
-                    let view = ObserverView::of(&real.state, me as u8);
-                    let tracker = real.trackers[me].unwrap();
-                    let state = tracker.determinize(&view, &real.board, &mut random);
-                    let trackers = std::array::from_fn(|s| {
-                        if s == me {
-                            Some(tracker)
-                        } else {
-                            let theirs = ObserverView::of(&state, s as u8);
-                            Some(BeliefTracker::from_view(&theirs))
-                        }
-                    });
+                    let other = reshuffled(&real, &mut random);
                     positions += 1;
                     changed += usize::from(
-                        state.players.map(|p| (p.hand, p.devs))
+                        other.state.players.map(|p| (p.hand, p.devs))
                             != real.state.players.map(|p| (p.hand, p.devs)),
                     );
-                    let other = Table {
-                        board: real.board.clone(),
-                        state,
-                        legal: real.legal,
-                        actions: real.actions,
-                        players: real.players,
-                        seats: real.seats.clone(),
-                        trackers,
-                        random: RandomPolicy::seats(game),
-                        rng: 0,
-                    };
                     assert_eq!(
                         real.search(config, decisions, heuristic()),
                         other.search(config, decisions, heuristic()),

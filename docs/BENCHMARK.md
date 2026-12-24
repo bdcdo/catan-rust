@@ -38,10 +38,8 @@ read opponents' cards, the deck, or future dice.
 - **External agents** with `needs: truth` see every hand. Their results are
   *open hand*: the report says so, and each `--out` line has an `open_hand`
   flag per seat.
-- **In-process policies** are handed the whole `GameState`; `catan-obs` gives
-  the view they should read instead. The built-ins (`random`, `weighted`) read
-  neither. A policy that reads hidden cards is *open hand*, and **no open-hand
-  result enters a track**.
+- **In-process policies** are handed a `PlayerView`, which holds exactly this,
+  so they cannot be open hand. **No open-hand result enters a track**.
 
 ## The comparison
 

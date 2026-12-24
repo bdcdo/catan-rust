@@ -13,6 +13,7 @@ use catan_core::policy::{Policy, RandomPolicy};
 use catan_core::rules;
 use catan_core::state::{GameState, Phase};
 use catan_core::topology::{HEX_INTERSECTIONS, N_HEXES};
+use catan_core::view::PlayerView;
 
 #[test]
 fn observing_a_game_does_not_change_it_and_the_log_is_true() {
@@ -26,7 +27,8 @@ fn observing_a_game_does_not_change_it_and_the_log_is_true() {
         let mut log = Vec::new();
         while plain.phase != Phase::GameOver {
             let legal = rules::generate(&plain);
-            let a = legal.select(policy.choose(&plain, &board, &legal, legal.count()));
+            let view = PlayerView::new(&plain, plain.current);
+            let a = legal.select(policy.choose(view, &board, &legal, legal.count()));
             let before = plain;
             log.clear();
             rules::apply(&mut plain, &board, a);

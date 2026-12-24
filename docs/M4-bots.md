@@ -10,7 +10,7 @@ either.
   This is where a network would plug in. `HeuristicEvaluator` is the
   hand-written one.
 - `Search` picks a move from an `ObserverView`. `Seated<S>` adapts it to the
-  engine's `Policy`.
+  engine's `Policy`, which is handed a borrowed `PlayerView`.
 
 | search | what it does | judged by |
 |---|---|---|
@@ -31,8 +31,9 @@ place of their fixed depth and iteration count.
 
 ## Hidden information
 
-A search never receives a `GameState`. `Seated` narrows it to
-`catan_obs::ObserverView`: the public record plus the seat's own cards. To apply
+No bot receives a `GameState`. The engine hands a `Policy` a `PlayerView`, and
+`Seated` copies it into the `catan_obs::ObserverView` a search reads: the public
+record plus the seat's own cards. To apply
 actions, a search simulates in a state that a `Determinizer` samples from that
 view, on a generator the search seeds, so neither rivals' cards nor the next
 roll can reach it.

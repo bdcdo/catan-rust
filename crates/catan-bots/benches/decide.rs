@@ -3,7 +3,7 @@
 use catan_bots::Search;
 use catan_bots::bot::Kind;
 use catan_core::policy::RandomPolicy;
-use catan_core::{Board, GameState, Phase, policy::Policy, rules};
+use catan_core::{Board, GameState, Phase, PlayerView, policy::Policy, rules};
 use catan_obs::ObserverView;
 use criterion::{Criterion, criterion_group, criterion_main};
 
@@ -20,7 +20,7 @@ fn midgame(board: &Board) -> GameState {
             return s;
         }
         let k = if n > 1 {
-            policy.choose(&s, board, &la, n)
+            policy.choose(PlayerView::new(&s, s.current), board, &la, n)
         } else {
             0
         };

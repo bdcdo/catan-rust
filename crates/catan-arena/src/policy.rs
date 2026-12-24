@@ -1,14 +1,9 @@
 //! The built-in policies, and how a seat is named on the command line.
-//!
-//! Neither policy reads the state, which matters because `Policy` hands over the
-//! whole `GameState`. A policy that reads hidden cards from it, instead of going
-//! through `catan-obs`, is playing with open hands, and `docs/BENCHMARK.md` says
-//! how to label that.
 
 use catan_core::action::K_BUY_DEV;
 use catan_core::legal::{LegalActions, flag};
 use catan_core::policy::{Policy, RandomPolicy};
-use catan_core::{Board, GameState};
+use catan_core::{Board, PlayerView};
 
 /// Random choice skewed towards building, with the weights of Catanatron's
 /// `WeightedRandomPlayer`: city 10000, settlement 1000, development card 100,
@@ -31,7 +26,7 @@ impl WeightedRandom {
 }
 
 impl Policy for WeightedRandom {
-    fn choose(&mut self, _s: &GameState, _board: &Board, la: &LegalActions, n: u32) -> u32 {
+    fn choose(&mut self, _: PlayerView<'_>, _: &Board, la: &LegalActions, n: u32) -> u32 {
         // Canonical order puts settlements first, then cities.
         let settlements = la.settlements.count_ones();
         let cities = la.cities.count_ones();
@@ -70,10 +65,10 @@ pub enum Builtin {
 }
 
 impl Policy for Builtin {
-    fn choose(&mut self, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32 {
+    fn choose(&mut self, view: PlayerView<'_>, board: &Board, la: &LegalActions, n: u32) -> u32 {
         match self {
-            Builtin::Random(p) => p.choose(s, board, la, n),
-            Builtin::Weighted(p) => p.choose(s, board, la, n),
+            Builtin::Random(p) => p.choose(view, board, la, n),
+            Builtin::Weighted(p) => p.choose(view, board, la, n),
         }
     }
 }
@@ -85,12 +80,10 @@ pub enum BuiltinKind {
 }
 
 impl BuiltinKind {
+    pub const ALL: [BuiltinKind; 2] = [BuiltinKind::Random, BuiltinKind::Weighted];
+
     pub fn parse(name: &str) -> Option<BuiltinKind> {
-        match name {
-            "random" => Some(BuiltinKind::Random),
-            "weighted" => Some(BuiltinKind::Weighted),
-            _ => None,
-        }
+        BuiltinKind::ALL.into_iter().find(|k| k.name() == name)
     }
 
     pub fn name(self) -> &'static str {
@@ -141,6 +134,41 @@ impl std::fmt::Display for AgentSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::benchmark_board;
+    use catan_core::{GameState, Phase, rules};
+    use catan_obs::{BeliefTracker, ObserverView};
+
+    /// The gate of issue #20 for the built-ins.
+    #[test]
+    fn built_ins_ignore_hidden_cards() {
+        let mut rng = 7;
+        for seed in 0..8 {
+            let board = benchmark_board(seed);
+            let mut s = GameState::new(seed, &board);
+            let mut driver = RandomPolicy::new(seed);
+            for ply in 0..600u32 {
+                if s.phase == Phase::GameOver {
+                    break;
+                }
+                let la = rules::generate(&s);
+                let n = la.count();
+                let seen = ObserverView::of(&s, s.current);
+                if n > 1 && ply.is_multiple_of(13) {
+                    let other =
+                        BeliefTracker::from_view(&seen).determinize(&seen, &board, &mut rng);
+                    for kind in BuiltinKind::ALL {
+                        let choose = |state| {
+                            let view = PlayerView::new(state, s.current);
+                            kind.build(seed).choose(view, &board, &la, n)
+                        };
+                        assert_eq!(choose(&s), choose(&other), "{}", kind.name());
+                    }
+                }
+                let k = driver.choose(PlayerView::new(&s, s.current), &board, &la, n);
+                rules::apply(&mut s, &board, la.select(k));
+            }
+        }
+    }
 
     /// The weights are the whole policy, so measure them.
     #[test]
@@ -157,7 +185,8 @@ mod tests {
         let mut seen = [0u32; 4];
         let draws = 200_000;
         for _ in 0..draws {
-            seen[policy.choose(&state, &board, &la, 4) as usize] += 1;
+            let view = PlayerView::new(&state, 0);
+            seen[policy.choose(view, &board, &la, 4) as usize] += 1;
         }
         // Canonical order: settlement, city, end_turn (flag 1), buy_dev (flag 2).
         let weights = [1000.0, 10000.0, 1.0, 100.0];

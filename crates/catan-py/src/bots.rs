@@ -1,6 +1,6 @@
 //! A small rule-of-thumb opponent: something better than uniform to train
-//! against before a checkpoint exists. It reads its own hand and the public
-//! board, never an opponent's cards.
+//! against before a checkpoint exists. It is handed a [`PlayerView`], so its
+//! own hand and the public board are all there is for it to read.
 //!
 //! It is a sparring partner, not a baseline to publish numbers against.
 
@@ -8,7 +8,7 @@ use catan_core::action::*;
 use catan_core::cards::*;
 use catan_core::legal::LegalActions;
 use catan_core::topology::{EDGE_ENDS, HEX_INTERSECTIONS, INTERSECTION_HEXES, NONE};
-use catan_core::{Board, GameState, Phase, rng};
+use catan_core::{Board, N_PLAYERS, Phase, PlayerView, rng};
 
 /// Ways to roll `n` with two dice.
 fn pips(n: u8) -> i32 {
@@ -36,20 +36,18 @@ fn vertex_value(board: &Board, v: u8) -> i32 {
     total * 3 + kinds.count_ones() as i32
 }
 
-fn robber_value(s: &GameState, board: &Board, hex: u8) -> i32 {
+fn robber_value(view: PlayerView<'_>, board: &Board, hex: u8) -> i32 {
     let weight = pips(board.hex_number[hex as usize]);
     let corners = HEX_INTERSECTIONS[hex as usize];
     let mut value = 0;
-    for (p, player) in s.players.iter().enumerate() {
+    for p in 0..N_PLAYERS as u8 {
+        let player = view.public(p);
         let pieces = (player.settlements & corners).count_ones() as i32
             + 2 * (player.cities & corners).count_ones() as i32;
-        if p == s.current as usize {
+        if p == view.seat() {
             value -= 10 * weight * pieces;
         } else {
-            // Public points only: the victory-point cards in an opponent's hand
-            // are hidden.
-            let shown = player.vps - player.devs[VICTORY_POINT as usize];
-            value += weight * pieces * (1 + i32::from(shown));
+            value += weight * pieces * (1 + i32::from(player.public_vps));
         }
     }
     value
@@ -63,8 +61,8 @@ fn deficit(hand: &[u8; N_RESOURCES], cost: &[u8; N_RESOURCES]) -> u32 {
 }
 
 /// What the player is saving for.
-fn goal(s: &GameState, la: &LegalActions) -> [u8; N_RESOURCES] {
-    let me = s.me();
+fn goal(view: PlayerView<'_>, la: &LegalActions) -> [u8; N_RESOURCES] {
+    let me = view.public(view.seat());
     if me.settlements != 0 && me.cities_left() > 0 {
         COST_CITY
     } else if me.settlements_left() > 0 && la.settlements == 0 {
@@ -80,9 +78,9 @@ fn goal(s: &GameState, la: &LegalActions) -> [u8; N_RESOURCES] {
 /// constants below. A trade scores above ending the turn only when it brings the
 /// hand strictly closer to the goal, which is also what stops it from trading
 /// back and forth for ever.
-pub fn choose(s: &GameState, board: &Board, la: &LegalActions, state: &mut u64) -> Action {
-    let me = s.me();
-    let goal = goal(s, la);
+pub fn choose(view: PlayerView<'_>, board: &Board, la: &LegalActions, state: &mut u64) -> Action {
+    let hand = view.hand();
+    let goal = goal(view, la);
     let score = |a: Action| -> i32 {
         let arg = a.arg();
         match a.kind() {
@@ -91,7 +89,7 @@ pub fn choose(s: &GameState, board: &Board, la: &LegalActions, state: &mut u64) 
             K_BUILD_ROAD => {
                 let (x, y) = EDGE_ENDS[arg as usize];
                 let open = |v: u8| {
-                    if s.blocked & (1 << v) == 0 {
+                    if view.blocked() & (1 << v) == 0 {
                         vertex_value(board, v)
                     } else {
                         0
@@ -100,31 +98,31 @@ pub fn choose(s: &GameState, board: &Board, la: &LegalActions, state: &mut u64) 
                 let reach = open(x).max(open(y));
                 // Roads are the cheapest way to waste wood: once there is
                 // somewhere to settle, stop building them.
-                if s.phase == Phase::Main && la.settlements != 0 {
+                if view.phase() == Phase::Main && la.settlements != 0 {
                     -1
                 } else {
                     3_000 + reach
                 }
             }
             K_PLAY_KNIGHT => {
-                if robber_value(s, board, s.robber) < 0 {
+                if robber_value(view, board, view.robber()) < 0 {
                     7_000
-                } else if s.phase == Phase::Main {
+                } else if view.phase() == Phase::Main {
                     2_000
                 } else {
                     -1
                 }
             }
             K_PLAY_ROAD_BUILDING | K_PLAY_YEAR_OF_PLENTY | K_PLAY_MONOPOLY => {
-                if s.phase == Phase::Main { 6_000 } else { -1 }
+                if view.phase() == Phase::Main { 6_000 } else { -1 }
             }
             K_BUY_DEV => 4_000,
             K_MARITIME_TRADE => {
                 let (rate, give, get) = a.trade_triple();
-                let mut after = me.hand;
+                let mut after = hand;
                 after[give as usize] -= rate;
                 after[get as usize] += 1;
-                if deficit(&after, &goal) < deficit(&me.hand, &goal) {
+                if deficit(&after, &goal) < deficit(&hand, &goal) {
                     1_000 - i32::from(rate)
                 } else {
                     -1_000
@@ -132,12 +130,12 @@ pub fn choose(s: &GameState, board: &Board, la: &LegalActions, state: &mut u64) 
             }
             K_ROLL => 100,
             K_END_TURN => 0,
-            K_MOVE_ROBBER => robber_value(s, board, arg),
-            K_STEAL_FROM => s.players[arg as usize].hand_size() as i32,
-            K_DISCARD => i32::from(me.hand[arg as usize]) - i32::from(goal[arg as usize]),
+            K_MOVE_ROBBER => robber_value(view, board, arg),
+            K_STEAL_FROM => i32::from(view.public(arg).hand_size),
+            K_DISCARD => i32::from(hand[arg as usize]) - i32::from(goal[arg as usize]),
             K_CHOOSE_RESOURCE => {
                 let r = arg as usize;
-                10 * i32::from(goal[r].saturating_sub(me.hand[r])) - i32::from(me.hand[r])
+                10 * i32::from(goal[r].saturating_sub(hand[r])) - i32::from(hand[r])
             }
             _ => 0,
         }
