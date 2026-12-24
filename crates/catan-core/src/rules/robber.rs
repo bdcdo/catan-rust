@@ -26,39 +26,36 @@ pub fn owes_discard(s: &GameState, p: usize) -> bool {
     s.players[p].hand_size() > HAND_LIMIT
 }
 
-/// The first player who owes a discard, scanning from the turn owner.
+/// The first player who owes a discard, from the lowest seat.
+///
+/// Seat order, whoever is on turn: the order of Catanatron (`apply_roll` and
+/// `apply_discard`) and of the Open Seat Protocol (`discard_limit` in its
+/// ruleset). The rulebook has everyone discard at once, so it names none.
 ///
 /// Only for *entering* the seven. Once discarding has begun, use
 /// [`next_discarder_after`] — see its note for why the difference matters.
 pub fn next_discarder(s: &GameState) -> Option<u8> {
-    seating_order(s).find(|&p| owes_discard(s, p as usize))
+    discarder_from(s, 0)
 }
 
-/// The next player after `p` who owes a discard, in seating order from the turn
-/// owner.
+/// The next seat after `p` that owes a discard.
 ///
-/// The scan has to start after `p`, not at the owner, because **a discard does
-/// not always drop a hand below the limit**. [`discard_count`] is
-/// `floor(n / 2)`, which is the rule, so a hand of fifteen keeps eight — still
-/// over the limit. An owner-anchored scan picks that player again and takes half
-/// of what is left a second time, leaving four where the rules leave eight.
+/// The scan has to start after `p`, not at seat 0, because **a discard does not
+/// always drop a hand below the limit**. [`discard_count`] is `floor(n / 2)`,
+/// which is the rule, so a hand of sixteen keeps eight — still over the limit. A
+/// scan from the start picks that player again and takes half of what is left a
+/// second time, leaving four where the rules leave eight.
 ///
-/// Still no extra state: the discard order is the fixed cycle owner, owner+1,
-/// owner+2, owner+3, so "who comes next" is `p`'s position in that cycle plus
-/// one, and running off the end is what ends the phase. Each player is therefore
-/// asked exactly once per seven.
+/// Still no extra state: seats are asked in increasing order, so "who comes
+/// next" is the first one past `p`, and running off the end is what ends the
+/// phase. Each player is therefore asked exactly once per seven.
 pub fn next_discarder_after(s: &GameState, p: u8) -> Option<u8> {
-    let pos = (p + N_PLAYERS as u8 - s.owner()) % N_PLAYERS as u8;
-    seating_order(s)
-        .skip(pos as usize + 1)
-        .find(|&q| owes_discard(s, q as usize))
+    discarder_from(s, p + 1)
 }
 
-/// Seats in discard order: the turn owner, then clockwise.
 #[inline]
-fn seating_order(s: &GameState) -> impl Iterator<Item = u8> {
-    let owner = s.owner();
-    (0..N_PLAYERS as u8).map(move |i| (owner + i) % N_PLAYERS as u8)
+fn discarder_from(s: &GameState, first: u8) -> Option<u8> {
+    (first..N_PLAYERS as u8).find(|&p| owes_discard(s, p as usize))
 }
 
 /// Players the current player may steal from after moving the robber: anyone
@@ -156,20 +153,16 @@ mod tests {
     }
 
     #[test]
-    fn discarders_are_found_in_turn_order_from_the_owner() {
+    fn discarders_are_found_from_the_lowest_seat_whoever_is_on_turn() {
         let b = Board::standard();
         let mut s = GameState::new(1, &b);
         s.turn = 10; // owner is seat 2
         assert_eq!(s.owner(), 2);
         s.players[1].hand = [9, 0, 0, 0, 0];
         s.players[3].hand = [9, 0, 0, 0, 0];
-        assert_eq!(
-            next_discarder(&s),
-            Some(3),
-            "seat 3 comes before seat 1 from 2"
-        );
-        s.players[3].hand = [0; 5];
         assert_eq!(next_discarder(&s), Some(1));
+        s.players[1].hand = [0; 5];
+        assert_eq!(next_discarder(&s), Some(3));
     }
 
     #[test]
@@ -179,7 +172,7 @@ mod tests {
         s.turn = 8; // owner is seat 0
         assert_eq!(s.owner(), 0);
         // Sixteen cards: the rules take eight and leave eight, which is still
-        // over the limit. Scanning from the owner would return seat 0 again.
+        // over the limit. Scanning from the start would return seat 0 again.
         s.players[0].hand = [16, 0, 0, 0, 0];
         s.players[2].hand = [9, 0, 0, 0, 0];
         assert_eq!(next_discarder(&s), Some(0), "seat 0 opens the discard");
@@ -197,20 +190,20 @@ mod tests {
     }
 
     #[test]
-    fn the_scan_after_a_discarder_wraps_with_the_owner_not_with_seat_zero() {
+    fn the_scan_after_a_discarder_ends_at_the_last_seat() {
         let b = Board::standard();
         let mut s = GameState::new(1, &b);
         s.turn = 10; // owner is seat 2
-        assert_eq!(s.owner(), 2);
         for p in 0..N_PLAYERS {
             s.players[p].hand = [9, 0, 0, 0, 0];
         }
-        // Order is 2, 3, 0, 1 — and it ends at 1, not at 3.
-        assert_eq!(next_discarder(&s), Some(2));
-        assert_eq!(next_discarder_after(&s, 2), Some(3));
-        assert_eq!(next_discarder_after(&s, 3), Some(0));
+        // Order is 0, 1, 2, 3: it does not wrap back to the seats before the
+        // owner.
+        assert_eq!(next_discarder(&s), Some(0));
         assert_eq!(next_discarder_after(&s, 0), Some(1));
-        assert_eq!(next_discarder_after(&s, 1), None);
+        assert_eq!(next_discarder_after(&s, 1), Some(2));
+        assert_eq!(next_discarder_after(&s, 2), Some(3));
+        assert_eq!(next_discarder_after(&s, 3), None);
     }
 
     #[test]

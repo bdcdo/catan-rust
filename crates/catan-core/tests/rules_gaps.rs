@@ -343,14 +343,14 @@ fn rolling_anything_else_pays_out_and_opens_the_main_phase() {
 
 /// Three and four seats over the limit at once.
 ///
-/// The existing test covers exactly two, so the cycle was never seen to wrap all
-/// the way round.
+/// The turn owner is seat 1, so an order anchored at the owner would ask seat 0
+/// last instead of first.
 #[test]
-fn every_over_full_hand_discards_once_in_turn_order() {
+fn every_over_full_hand_discards_once_from_the_lowest_seat() {
     for over in [3usize, 4] {
         let b = Board::standard();
         let mut s = GameState::new(1, &b);
-        s.turn = SETUP_TURNS + 1; // owner is seat 1, so the cycle wraps
+        s.turn = SETUP_TURNS + 1; // owner is seat 1, not the first to be asked
         s.current = s.owner();
         assert_eq!(s.current, 1);
 
@@ -368,7 +368,7 @@ fn every_over_full_hand_discards_once_in_turn_order() {
         s.turn_flags = flags::ROLLED;
         rules::begin_seven(&mut s);
         assert_eq!(s.phase, Phase::Discard);
-        assert_eq!(s.current, 1, "the scan starts at the owner");
+        assert_eq!(s.current, 0, "the scan starts at the lowest seat");
 
         let mut asked = Vec::new();
         while s.phase == Phase::Discard {
@@ -384,11 +384,8 @@ fn every_over_full_hand_discards_once_in_turn_order() {
             over,
             "each over-full hand is asked exactly once"
         );
-        // Turn order from the owner, wrapping.
-        let expect: Vec<u8> = (0..N_PLAYERS as u8)
-            .map(|i| (1 + i) % N_PLAYERS as u8)
-            .filter(|p| owed.contains(&(*p as usize)))
-            .collect();
+        // Seat order, whoever is on turn.
+        let expect: Vec<u8> = owed.iter().map(|&p| p as u8).collect();
         assert_eq!(asked, expect);
         for p in 0..over {
             assert_eq!(s.players[p].hand_size(), 5, "nine cards lose four");

@@ -25,7 +25,7 @@
 //! | 11 | A short bank pays a sole claimant and nobody else | `rules_gaps::a_payout_that_exactly_empties_the_bank_is_paid` and neighbours |
 //! | 12 | A seven produces nothing | `a_seven_produces_nothing` (here) |
 //! | 13 | Over seven cards on a seven: discard half, rounded down | `robber::discard_takes_half_rounded_down` |
-//! | 14 | Each over-full hand is asked exactly once | `rules_gaps::every_over_full_hand_discards_once_in_turn_order` |
+//! | 14 | Each over-full hand is asked exactly once | `rules_gaps::every_over_full_hand_discards_once_from_the_lowest_seat` |
 //! | 15 | The robber must move to a different hex | `golden_positions::the_robber_must_move_and_a_cardless_victim_is_never_offered` |
 //! | 16 | Steal one random card from a player built on that hex | `robber::stealing_moves_exactly_one_card` |
 //! | 17 | A city counts as a building for stealing | `a_city_on_the_robber_hex_can_be_robbed` (here) |
