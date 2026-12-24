@@ -35,9 +35,9 @@ python/catan_train        PyTorch training (#33)
 |---|---|---|
 | `catan-core` | exists | state, rules, generation, board |
 | `catan-cli` | exists | playout and inspection binary |
-| `catan-arena` | exists | paired-board duels, four-player comparisons, SPRT, ratings, Open Seat Protocol. Depends on `catan-core` only; seating the `catan-bots` searches is still to do |
+| `catan-arena` | exists | paired-board duels, four-player comparisons, SPRT, ratings, Open Seat Protocol; seats every `catan-bots` bot by name |
 | `catan-obs` | exists | `ObserverView`, `BeliefTracker`, `determinize()`, graph encoding; `Event` / `apply_observed` live in `catan-core` |
-| `catan-bots` | exists | `Evaluator` (4-player vector value), alpha-beta, turn search, SO-ISMCTS and the baseline ladder, merged in #37 ([M4-bots.md](M4-bots.md)) |
+| `catan-bots` | exists | `Evaluator` (4-player vector value), alpha-beta, turn search, SO-ISMCTS and the baseline bots, merged in #37; `catan-arena` measures their ladder ([M4-bots.md](M4-bots.md)) |
 | `catan-nn` | exists | inference for `MlpNet` and `BoardGNN` (`.ctnn`), no Python or GIL |
 | `catan-py` | exists | thick `simulate()` and batched zero-copy `VecEnv` |
 | `catanfish` | later, separate repository | agent and training experiments on top of the crates above |

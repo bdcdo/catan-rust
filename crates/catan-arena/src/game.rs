@@ -315,10 +315,12 @@ pub fn play<P: Policy>(
 mod tests {
     use super::*;
     use crate::board::benchmark_board;
-    use crate::policy::BuiltinKind;
+    use crate::policy::SeatedBot;
+    use catan_bots::Seated;
+    use catan_bots::bot::Kind;
 
-    fn players(kind: BuiltinKind) -> [Player<crate::policy::Builtin>; N_PLAYERS] {
-        std::array::from_fn(|i| Player::Local(kind.build(100 + i as u64)))
+    fn players(kind: Kind) -> [Player<SeatedBot>; N_PLAYERS] {
+        std::array::from_fn(|i| Player::Local(Seated(kind.build(100 + i as u64))))
     }
 
     #[test]
@@ -330,7 +332,7 @@ mod tests {
                     "t",
                     seed,
                     &board,
-                    &mut players(BuiltinKind::Random),
+                    &mut players(Kind::Random),
                     GameOptions::default(),
                 )
             };
@@ -351,7 +353,7 @@ mod tests {
             turn_limit: 5,
             ..GameOptions::default()
         };
-        let record = play("t", 1, &board, &mut players(BuiltinKind::Random), options);
+        let record = play("t", 1, &board, &mut players(Kind::Random), options);
         assert!(record.truncated());
         assert_eq!(record.turns, 5);
     }
@@ -360,7 +362,7 @@ mod tests {
     fn road_building_is_not_offered_without_a_road_to_place() {
         let board = benchmark_board(1);
         let mut s = GameState::new(1, &board);
-        let mut policy = BuiltinKind::Random.build(1);
+        let mut policy = Seated(Kind::Random.build(1));
         while s.phase != Phase::Main {
             let la = rules::generate(&s);
             let view = PlayerView::to_act(&s);
@@ -384,9 +386,9 @@ mod tests {
     #[test]
     fn the_dice_do_not_depend_on_the_play() {
         let board = benchmark_board(3);
-        let rolls = |kind: BuiltinKind| {
+        let rolls = |kind: Kind| {
             let mut table = Table::new(9, &board);
-            let mut policy = kind.build(1);
+            let mut policy = Seated(kind.build(1));
             let mut rolls = Vec::new();
             while rolls.len() < 40 {
                 let la = rules::generate(&table.state);
@@ -400,6 +402,6 @@ mod tests {
             }
             rolls
         };
-        assert_eq!(rolls(BuiltinKind::Random), rolls(BuiltinKind::Weighted));
+        assert_eq!(rolls(Kind::Random), rolls(Kind::Weighted));
     }
 }

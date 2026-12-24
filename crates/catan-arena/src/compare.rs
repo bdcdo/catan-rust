@@ -239,11 +239,11 @@ pub fn game_lines(config: &Config, board: &BoardResult) -> Vec<Value> {
         .collect()
 }
 
-/// A run with built-in players only, for the tests.
+/// A run with bots only, for the tests.
 #[cfg(test)]
-fn builtin(players: [crate::policy::BuiltinKind; N_PLAYERS], boards: u64) -> Summary {
+fn bots_only(players: [catan_bots::bot::Kind; N_PLAYERS], boards: u64) -> Summary {
     let config = Config {
-        players: players.map(AgentSpec::Builtin),
+        players: players.map(|kind| AgentSpec::parse(kind.name()).unwrap()),
         settings: Settings {
             seed: 11,
             boards,
@@ -259,7 +259,7 @@ fn builtin(players: [crate::policy::BuiltinKind; N_PLAYERS], boards: u64) -> Sum
 mod tests {
     use super::*;
     use crate::game::SeatFailure;
-    use crate::policy::BuiltinKind::{Random, Weighted};
+    use catan_bots::bot::Kind::{Random, Weighted};
 
     #[test]
     fn the_orders_are_the_24_permutations() {
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn four_copies_of_one_agent_split_exactly() {
-        let summary = builtin([Random; N_PLAYERS], 6);
+        let summary = bots_only([Random; N_PLAYERS], 6);
         assert_eq!(summary.games, 144);
         for player in &summary.players {
             assert_eq!(player.win_rate, 0.25);
@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn the_stronger_player_stands_out() {
-        let summary = builtin([Random, Weighted, Random, Random], 12);
+        let summary = bots_only([Random, Weighted, Random, Random], 12);
         let strong = &summary.players[1];
         assert!(strong.versus_first_interval.low > 0.0, "{strong:?}");
         assert!(strong.rating_interval.low > 0.0, "{strong:?}");

@@ -261,18 +261,15 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
         board: &Board,
         observer: u8,
         path: &mut Vec<u32>,
+        offered: &LegalActions,
     ) {
         path.clear();
         path.push(0);
         let mut at = 0u32;
-        loop {
-            if at != 0 {
-                resolve_discards_with(&mut s, |s, a| play(s, board, a, &mut counts));
-            }
-            if s.phase == Phase::GameOver || path.len() >= MAX_PATH {
-                break;
-            }
-            let la = rules::generate(&s);
+        // The actions where the walk stands: at the root, those the caller
+        // offers; below it, those the rules allow.
+        let mut la = *offered;
+        while s.phase != Phase::GameOver && path.len() < MAX_PATH {
             let actions = candidates(&s, &la);
             // A forced position is stepped through, not stopped at.
             let forced = actions.len() == 1;
@@ -289,12 +286,11 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
             path.push(at);
             // Chance is resolved by the world's own generator.
             play(&mut s, board, self.arena[at as usize].action, &mut counts);
+            resolve_discards_with(&mut s, |s, a| play(s, board, a, &mut counts));
+            la = rules::generate(&s);
         }
         let value = match &counts {
-            Some(counts) => {
-                let la = rules::generate(&s);
-                self.judge(at, &s, board, &la, counts)
-            }
+            Some(counts) => self.judge(at, &s, board, &la, counts),
             None => self.evaluator.value(&ObserverView::of(&s, observer), board),
         };
         for &i in path.iter() {
@@ -306,8 +302,8 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
         }
     }
 
-    /// Build the tree for `view`'s decision.
-    fn grow(&mut self, view: &ObserverView, board: &Board) {
+    /// Build the tree for `view`'s decision among the actions of `la`.
+    fn grow(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) {
         let observer = view.seat;
         self.arena.clear();
         self.judged.clear();
@@ -330,7 +326,7 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
                     }
                 })
             });
-            self.iterate(s, counts, board, observer, &mut path);
+            self.iterate(s, counts, board, observer, &mut path, la);
             done += 1;
             let spent = match self.config.time_budget {
                 Some(budget) => start.elapsed() >= budget,
@@ -360,7 +356,7 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
         if la.count() == 1 {
             return vec![self.config.iterations.max(1)];
         }
-        self.grow(view, board);
+        self.grow(view, board, la);
         let mut visits = vec![0; la.count() as usize];
         for n in self.root_children() {
             visits[index_of(la, n.action) as usize] = n.visits;
@@ -374,7 +370,7 @@ impl<E: Evaluator, D: Determinizer> Search for SoIsmctsBot<E, D> {
         if la.count() == 1 {
             return 0;
         }
-        self.grow(view, board);
+        self.grow(view, board, la);
         let observer = view.seat;
 
         // Most visited; then better valued; then first in canonical order.

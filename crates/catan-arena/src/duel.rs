@@ -293,13 +293,13 @@ pub fn game_lines(config: &Config, board: &BoardResult) -> Vec<Value> {
 mod tests {
     use super::*;
     use crate::game::{GameOptions, SeatFailure};
-    use crate::policy::BuiltinKind;
+    use catan_bots::bot::Kind;
     use catan_core::PortLayout;
 
-    fn config(candidate: BuiltinKind, boards: u64, threads: usize) -> Config {
+    fn config(candidate: Kind, boards: u64, threads: usize) -> Config {
         Config {
-            candidate: AgentSpec::Builtin(candidate),
-            baseline: AgentSpec::Builtin(BuiltinKind::Random),
+            candidate: AgentSpec::parse(candidate.name()).unwrap(),
+            baseline: AgentSpec::parse("random").unwrap(),
             settings: Settings {
                 seed: 11,
                 boards,
@@ -314,7 +314,7 @@ mod tests {
     /// by board, because the four rotations are the same game.
     #[test]
     fn an_agent_against_itself_scores_exactly_a_quarter() {
-        let run = run(&config(BuiltinKind::Random, 25, 2), None, |_| Ok(())).unwrap();
+        let run = run(&config(Kind::Random, 25, 2), None, |_| Ok(())).unwrap();
         assert_eq!(run.tally, [0, 25, 0, 0, 0]);
         let summary = summarize(&run, 11).unwrap();
         assert_eq!(summary.win_rate, 0.25);
@@ -336,14 +336,8 @@ mod tests {
     #[test]
     fn a_stronger_agent_passes_the_sprt_and_threads_do_not_matter() {
         let sprt = Sprt::default();
-        let one = run(&config(BuiltinKind::Weighted, 400, 1), Some(sprt), |_| {
-            Ok(())
-        })
-        .unwrap();
-        let four = run(&config(BuiltinKind::Weighted, 400, 4), Some(sprt), |_| {
-            Ok(())
-        })
-        .unwrap();
+        let one = run(&config(Kind::Weighted, 400, 1), Some(sprt), |_| Ok(())).unwrap();
+        let four = run(&config(Kind::Weighted, 400, 4), Some(sprt), |_| Ok(())).unwrap();
         assert_eq!(one.verdict, Some(Verdict::AcceptH1));
         assert_eq!(one.tally, four.tally);
         assert_eq!(one.boards.len(), four.boards.len());
@@ -355,7 +349,7 @@ mod tests {
 
     #[test]
     fn a_failure_is_a_loss_for_the_candidate_and_drops_the_board_otherwise() {
-        let config = config(BuiltinKind::Random, 1, 1);
+        let config = config(Kind::Random, 1, 1);
         let seats = |_: bool, seed: u64| player(&config.baseline, seed);
         let mut board = play_board(&config, &seats, 0).unwrap();
         let fail = |seat| SeatFailure {

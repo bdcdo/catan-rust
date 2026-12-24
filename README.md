@@ -153,7 +153,7 @@ games/s, the representation is wrong and no additional feature fixes it.
 crates/catan-core   the engine: tables, state, rules, generation, playout
 crates/catan-cli    driver binary: playout, dump, size  (perf and flamegraph need a real binary)
 crates/catan-obs    what one seat can know: view, card counting, determinization, GNN features
-crates/catan-bots   evaluator, search, the bots by name and their ladder (docs/M4-bots.md)
+crates/catan-bots   evaluator, search and the bots by name; their ladder is in docs/M4-bots.md
 crates/catan-nn     pure-Rust inference for `.ctnn` checkpoints (FORMAT.md is the contract)
 crates/catan-py     the Python extension: batched VecEnv and parallel playouts
 crates/catan-arena  4-player evaluation: paired boards, SPRT, ratings, Open Seat Protocol
@@ -314,6 +314,7 @@ header:
 - `crates/catan-bots/tests/catanatron/dump.py`
 
 `catan-bots` compiles in the two under `src/`, so redistributing anything that
-links that crate has to follow the GPL. `catan-py` links it, for
-`VecEnv.search`: a built extension that is passed on to others is under
+links that crate has to follow the GPL. `catan-py` links it, for its Rust seats
+and `VecEnv.search`, and `catan-arena` links it to seat its bots: a built
+extension or `catan-arena` binary that is passed on to others is under
 GPL-3.0-or-later. No other crate here depends on it.

@@ -12,7 +12,6 @@
 pub mod bot;
 pub mod chance;
 pub mod eval;
-pub mod ladder;
 pub mod search;
 pub mod spec;
 

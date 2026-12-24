@@ -4,9 +4,11 @@ description = "4-player evaluation arena: paired boards, SPRT, ratings and the O
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# MIT itself, but it links catan-bots (see the root README).
+license = "MIT AND GPL-3.0-or-later"
 
 [dependencies]
+catan-bots.workspace = true
 catan-core.workspace = true
 # The Open Seat Protocol is JSON lines, and every `decide` carries a SHA-256 of
 # the state. Neither reaches `catan-core`, which keeps zero runtime dependencies.

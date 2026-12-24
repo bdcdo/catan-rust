@@ -276,7 +276,8 @@ pub fn decode(view: &Value, board: &Board, legal: &[Value]) -> Result<GameState,
 mod tests {
     use super::*;
     use crate::board::benchmark_board;
-    use crate::policy::BuiltinKind;
+    use catan_bots::Seated;
+    use catan_bots::bot::Kind;
     use catan_core::policy::Policy;
     use catan_obs::{BeliefTracker, ObserverView};
 
@@ -285,7 +286,7 @@ mod tests {
         for seed in 0..20 {
             let board = benchmark_board(seed);
             let mut table = Table::new(seed, &board);
-            let mut policy = BuiltinKind::Weighted.build(seed);
+            let mut policy = Seated(Kind::Weighted.build(seed));
             while table.state.phase != Phase::GameOver && table.turns() < 200 {
                 let s = table.state;
                 let me = s.current;
@@ -362,7 +363,7 @@ mod tests {
         for seed in 0..12 {
             let board = benchmark_board(seed);
             let mut table = Table::new(seed, &board);
-            let mut policy = BuiltinKind::Weighted.build(seed);
+            let mut policy = Seated(Kind::Weighted.build(seed));
             let mut actions = 0u32;
             while table.state.phase != Phase::GameOver && table.turns() < 200 {
                 let s = table.state;

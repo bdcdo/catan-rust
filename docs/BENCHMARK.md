@@ -38,8 +38,11 @@ read opponents' cards, the deck, or future dice.
 - **External agents** with `needs: truth` see every hand. Their results are
   *open hand*: the report says so, and each `--out` line has an `open_hand`
   flag per seat.
-- **In-process policies** are handed a `PlayerView`: the public state and their
-  own cards, with no path to the rest. They are not handed the event log, so
+- **In-process policies** are the bots of `catan-bots`
+  ([M4-bots.md](M4-bots.md)), named with their search budget
+  (`mcts:iterations=200`; `catan-arena help` lists the keys). They are handed a
+  `PlayerView`: the public state and their own cards, with no path to the rest.
+  They are not handed the event log, so
   what they can count is what successive views show. The view keeps an honest
   policy from reading what it should not; it is no sandbox for hostile code,
   which shares the referee's process and could, for one, work the game seed
@@ -58,6 +61,10 @@ One candidate plays against three copies of a baseline.
   exactly 25% (short only of boards that hit the turn limit).
 - **Same seed, same games.** Two candidates run with the same `--seed` against
   the same baseline meet the same boards and dice.
+
+A bot given `time_ms` is the exception to the last two: it searches against the
+clock, so the same seed need not replay its games. The report says so, and such a
+run uses one thread unless `--threads` says otherwise.
 
 For a result that will be ranked, the run seed is drawn **after** the entry is
 frozen, from the whole 64-bit range. An agent that knows the run seed can compute
@@ -160,7 +167,9 @@ track**.
 State which of the two limits is claimed. The arena **measures** decision time and
 enforces `--decide-ms` on external agents; it does not count parameters or
 network evaluations, and does not pin cores. Those are declared by the entrant
-and checked from the code. Time timed tracks with `--threads 1`.
+and checked from the code. Time timed tracks with `--threads 1`. A search that
+enters I-2 is budgeted by count (`iterations`, `depth`, `node_budget`):
+`time_ms` is not deterministic.
 
 ### Training: the compute budget
 
@@ -179,9 +188,10 @@ obey the information set above (#20) and are evaluated under an inference track.
 Entries in the same pair of tracks are ranked by Elo from wins against the
 reference opponent over 2,500 boards (10,000 games), all on the same seed.
 
-**The reference opponent is not frozen yet.** The ladder that will provide it
-(#26) is in `catan-bots` ([M4-bots.md](M4-bots.md)), and the arena cannot seat
-those bots yet. Until then results against `weighted` are provisional.
+**The reference opponent is not frozen yet.** It is to come from the ladder of
+#26, whose rungs the arena now seats and measures
+([M4-bots.md](M4-bots.md#ladder)). Until one is chosen, results against
+`weighted` are provisional.
 
 ## Reporting a result
 
@@ -197,7 +207,7 @@ version 2, in both roles. Coordinates are SGN 1.0.
 # Referee: an external agent takes a seat (--baseline accepts osp: too)
 catan-arena duel --candidate 'osp:python open_seat_agent.py --bot AB:2 --needs truth' --baseline weighted
 
-# Agent: a catan-rust policy under another referee
+# Agent: any catan-bots bot under another referee
 catan-arena agent --policy weighted
 ```
 

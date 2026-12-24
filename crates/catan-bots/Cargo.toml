@@ -20,10 +20,6 @@ criterion = { version = "0.7", default-features = false, features = [
     "cargo_bench_support",
 ] }
 
-[[bin]]
-name = "ladder"
-bench = false
-
 [[bench]]
 name = "decide"
 harness = false

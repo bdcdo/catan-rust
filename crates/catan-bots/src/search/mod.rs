@@ -17,7 +17,9 @@ use catan_obs::{BeliefTracker, ObserverView};
 /// System 2, or the lack of it: anything that picks a move from what its seat
 /// may see. The baselines that do not look ahead implement it too.
 pub trait Search {
-    /// The index into `la` of the chosen action.
+    /// The index into `la` of the chosen action. `la` may offer fewer actions
+    /// than the rules allow, since a referee can rule one out, so choose only
+    /// from it.
     fn decide(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> u32;
 }
 
