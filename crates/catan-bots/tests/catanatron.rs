@@ -19,7 +19,7 @@ use catan_bots::eval::{Features, extract, score};
 use catan_bots::search::ExpectiAlphaBetaBot;
 use catan_bots::{Search, ValueWeights};
 use catan_core::action::*;
-use catan_core::board::{GENERIC_PORT, N_PORT_KINDS, STANDARD_PORT_KINDS};
+use catan_core::board::GENERIC_PORT;
 use catan_core::cards::*;
 use catan_core::rules::{self, longest_road, production, victory};
 use catan_core::state::{NO_HOLDER, flags};
@@ -111,14 +111,20 @@ fn parse(line: &Value) -> Position {
             .expect("an edge between their nodes")
     };
 
-    // Their ports are not where `catan-core` puts them (three of the nine are
-    // one coastal edge further on), so take the positions from the dump.
-    let mut board = Board::new(hex_resource, hex_number, STANDARD_PORT_KINDS);
-    board.port_masks = [0; N_PORT_KINDS];
+    // Their harbors sit on the classic edges, as ours do, so only the kinds
+    // come from the dump.
+    let harbors = Board::standard().port_edges;
+    let mut kinds = [None; N_PORTS];
     for port in list(&line["ports"]) {
-        let kind = resource(&port[0]).unwrap_or(GENERIC_PORT);
-        board.port_masks[kind as usize] |= (1u64 << v(&port[1])) | (1 << v(&port[2]));
+        let e = edge(&port[1], &port[2]);
+        let slot = harbors
+            .iter()
+            .position(|&h| usize::from(h) == e)
+            .expect("a classic harbor");
+        kinds[slot] = Some(resource(&port[0]).unwrap_or(GENERIC_PORT));
     }
+    let kinds = kinds.map(|k| k.expect("a port on every harbor"));
+    let board = Board::new(hex_resource, hex_number, kinds);
 
     let mut s = GameState::new(0, &board);
     for b in list(&line["buildings"]) {

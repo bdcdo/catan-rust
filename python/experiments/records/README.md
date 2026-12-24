@@ -12,6 +12,11 @@ the exported weights, and `eval`: win rate, Elo and 95% interval against
 `inconclusive`, or `smoke` for anything run on the mock environment. A smoke
 record shows that the harness works and says nothing about playing strength.
 
+`ports` is the harbor layout the run played. An engine record without the field
+predates the option and played the layout now called `shifted`, so add
+`"ports": "shifted"` to its config to repeat it. Win rates on different layouts
+do not compare.
+
 ## Making a change count
 
 1. Start from the config of the best accepted record in the same tier.
