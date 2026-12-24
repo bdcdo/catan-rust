@@ -56,28 +56,10 @@ assert len(VERTEX_COORDS) == N_VERTICES
 assert len(EDGE_ENDS) == N_EDGES
 
 
-def _coastline() -> list[int]:
-    """The 30 one-hex edges in walk order, as ``derive.rs`` walks them."""
-    sides = [e for es in HEX_EDGES for e in es]
-    coast = [e for e in range(N_EDGES) if sides.count(e) == 1]
-    walk = [coast[0]]
-    at = EDGE_ENDS[coast[0]][1]
-    while len(walk) < len(coast):
-        walk.append(next(e for e in coast if e != walk[-1] and at in EDGE_ENDS[e]))
-        a, b = EDGE_ENDS[walk[-1]]
-        at = b if a == at else a
-    return walk
-
-
-COASTLINE = _coastline()
-
-# ``PortLayout::edges`` of the engine.
+# ``PortLayout::edges`` of the engine, as ``catan-cli dump ports`` prints them.
 PORT_EDGES = {
-    name: [COASTLINE[i] for i in at]
-    for name, at in (
-        ("classic", (0, 3, 7, 10, 13, 17, 20, 23, 27)),
-        ("shifted", (0, 3, 6, 10, 13, 16, 20, 23, 26)),
-    )
+    "classic": [0, 18, 49, 66, 69, 61, 38, 17, 3],
+    "shifted": [0, 18, 39, 66, 69, 65, 38, 17, 4],
 }
 
 

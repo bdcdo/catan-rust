@@ -62,16 +62,23 @@ STAGES = {
 }
 
 
-# Every top-level key a config may have; ``parent`` is the ledger's lineage.
-CONFIG_KEYS = {
-    "name", "tier", "env", "seed", "baseline", "stages",
-    "ports", "eval", "model", "budget_seconds", "parent",
-}  # fmt: skip
+REQUIRED_KEYS = {"name", "tier", "env", "seed", "baseline", "stages"}
+# ``parent`` is the ledger's lineage.
+CONFIG_KEYS = REQUIRED_KEYS | {"ports", "eval", "model", "budget_seconds", "parent"}
+
+
+def ports_of(config: dict) -> str:
+    return config.get("ports", "classic")
+
+
+def env_factory(config: dict):
+    """Builds the config's environment, given a number of envs."""
+    return functools.partial(ENVS[config["env"]], ports=ports_of(config))
 
 
 def validate_config(config: dict) -> None:
     """Fail before spending any budget."""
-    missing = {"name", "tier", "env", "seed", "baseline", "stages"} - set(config)
+    missing = REQUIRED_KEYS - set(config)
     if missing:
         raise ValueError(f"config lacks {sorted(missing)}")
     if unknown := set(config) - CONFIG_KEYS:
@@ -81,7 +88,7 @@ def validate_config(config: dict) -> None:
     budget_seconds(config["tier"], config.get("budget_seconds"))
     if config["env"] not in ENVS:
         raise ValueError(f"unknown env {config['env']!r}, have {sorted(ENVS)}")
-    if config.get("ports", "classic") not in topology.PORT_EDGES:
+    if ports_of(config) not in topology.PORT_EDGES:
         raise ValueError(f"unknown ports {config['ports']!r}, have {sorted(topology.PORT_EDGES)}")
     for stage, d in config["stages"].items():
         if stage not in STAGES:
@@ -151,8 +158,7 @@ def train(
     config: dict, model: BoardGNN, total_seconds: float | None, anchor: BoardGNN | None = None
 ) -> dict:
     """Run the configured stages in order, each with its share of the budget."""
-    env_cls, seed, stages = ENVS[config["env"]], config["seed"], config["stages"]
-    make_env = functools.partial(env_cls, ports=config.get("ports", "classic"))
+    make_env, seed, stages = env_factory(config), config["seed"], config["stages"]
     metrics = {}
     clock = Budget(total_seconds)
 
@@ -231,7 +237,7 @@ def run_experiment(
     export_ctnn(model, weights)
 
     e = dict(config.get("eval", {}))
-    env = ENVS[config["env"]](e.pop("num_envs", 16), ports=config.get("ports", "classic"))
+    env = env_factory(config)(e.pop("num_envs", 16))
     max_blocks = e.pop("max_blocks", 256)
     result = evaluate(
         env, NetworkPolicy(model.eval()), opponent, SPRT(**e), max_blocks, config["seed"] + 1
@@ -247,7 +253,7 @@ def run_experiment(
         "status": status,
         "started_utc": started.isoformat(timespec="seconds"),
         "commit": commit,
-        "ports": config.get("ports", "classic"),
+        "ports": ports_of(config),
         "tier": config["tier"],
         "seed": config["seed"],
         "budget_seconds": seconds,
