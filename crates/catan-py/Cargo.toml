@@ -1,0 +1,21 @@
+[package]
+name = "catan-py"
+description = "Batched Catan environment and parallel playouts for Python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "catan_py"
+# cdylib is the Python extension; rlib lets `cargo test` reach the Rust API.
+crate-type = ["cdylib", "rlib"]
+bench = false
+
+[dependencies]
+catan-core.workspace = true
+catan-nn.workspace = true
+catan-obs.workspace = true
+numpy = "0.30"
+pyo3 = "0.30"
+rayon = "1.12"

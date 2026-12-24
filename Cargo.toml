@@ -3,8 +3,10 @@ resolver = "3"
 members = [
     "crates/catan-core",
     "crates/catan-cli",
-    "crates/catan-obs",
     "crates/catan-bots",
+    "crates/catan-nn",
+    "crates/catan-obs",
+    "crates/catan-py",
 ]
 
 [workspace.package]
@@ -15,6 +17,7 @@ license = "MIT"
 
 [workspace.dependencies]
 catan-core = { path = "crates/catan-core" }
+catan-nn = { path = "crates/catan-nn" }
 catan-obs = { path = "crates/catan-obs" }
 
 # ---------------------------------------------------------------------------

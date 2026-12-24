@@ -68,3 +68,29 @@ jobs:
           key: bmi2
       - run: cargo test --workspace --locked
       - run: cargo test --workspace --release --locked
+
+  # The extension as Python sees it. `cargo test` above covers the Rust behind
+  # it; this covers the bindings and the wheel build.
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: python
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy pytest
+      - run: pip install ./crates/catan-py
+      - run: pytest -q crates/catan-py/tests/test_smoke.py
+      # The CPU wheel first, or the training package pulls the CUDA one.
+      - run: pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e './python[dev]'
+      # The engine tests skip themselves when the extension is missing, so a
+      # skip here means something did not run.
+      - run: pytest -q -rs | tee pytest.log && ! grep -E '[0-9]+ skipped' pytest.log
+        shell: bash # pipefail
+        working-directory: python
