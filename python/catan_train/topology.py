@@ -56,6 +56,13 @@ assert len(VERTEX_COORDS) == N_VERTICES
 assert len(EDGE_ENDS) == N_EDGES
 
 
+# ``PortLayout::edges`` of the engine, as ``catan-cli dump ports`` prints them.
+PORT_EDGES = {
+    "classic": [0, 18, 49, 66, 69, 61, 38, 17, 3],
+    "shifted": [0, 18, 39, 66, 69, 65, 38, 17, 4],
+}
+
+
 def incidence_vertex_hex() -> np.ndarray:
     """``[54, 19]`` matrix, 1 where the vertex is a corner of the hex."""
     m = np.zeros((N_VERTICES, N_HEXES), dtype=np.float32)

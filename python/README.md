@@ -29,6 +29,9 @@ engine's.
   `MockCatanEnv`, a reduced game (no development cards, discards, longest road
   or largest army; 5 VP) for tests without a Rust build. Its records are
   `smoke`.
+- **Ports.** A config's `"ports"` key is `"classic"` (the default) or
+  `"shifted"`, the engine's two harbor layouts, for training and evaluation on
+  both environments. A config that reads weights or datasets must write it out.
 - **Expert Iteration** runs on both. On the engine it searches inside Rust
   (`VecEnv.search`, see below); on the mock, with `exiter.RootSearch`, a one-ply
   PUCT over copies of the game.

@@ -9,10 +9,17 @@ use catan_core::state::{GameState, PHASE_NAMES, PlayerState};
 use catan_core::topology::*;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let ports = match take_ports(&mut args) {
+        Ok(ports) => ports,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::FAILURE;
+        }
+    };
     match args.first().map(String::as_str) {
         Some("dump") => {
-            cmd_dump(args.get(1).map(String::as_str));
+            cmd_dump(args.get(1).map(String::as_str), ports);
             ExitCode::SUCCESS
         }
         Some("size") => {
@@ -20,17 +27,17 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("playout") => {
-            cmd_playout(&args[1..]);
+            cmd_playout(&args[1..], ports);
             ExitCode::SUCCESS
         }
         _ => {
             eprintln!(
                 "usage: catan-cli <command>\n\n\
                  commands:\n  \
-                 playout [--games N] [--seed S]\n  \
+                 playout [--games N] [--seed S] [--ports classic|shifted]\n  \
                  size                inspect state layout (the M0 gate)\n  \
                  dump topology       print the derived topology tables\n  \
-                 dump ports          print port placement"
+                 dump ports [--ports classic|shifted]\n                      print port placement"
             );
             ExitCode::FAILURE
         }
@@ -54,10 +61,10 @@ fn cmd_size() {
     );
 }
 
-fn cmd_dump(what: Option<&str>) {
+fn cmd_dump(what: Option<&str>, ports: PortLayout) {
     match what {
         Some("topology") | None => dump_topology(),
-        Some("ports") => dump_ports(),
+        Some("ports") => dump_ports(ports),
         Some(other) => eprintln!("unknown dump target: {other}"),
     }
 }
@@ -77,9 +84,9 @@ fn dump_topology() {
     println!("];");
 }
 
-fn dump_ports() {
-    let board = Board::standard();
-    println!("PORT_EDGES / hexes / corners / kind:");
+fn dump_ports(ports: PortLayout) {
+    let board = Board::standard().with_port_layout(ports);
+    println!("{} ports / hexes / corners / kind:", ports.name());
     for (i, &e) in board.port_edges.iter().enumerate() {
         let hexes: Vec<usize> = (0..N_HEXES)
             .filter(|&h| HEX_EDGES[h].contains(&e))
@@ -106,10 +113,26 @@ fn flag_value(args: &[String], name: &str, default: u64) -> u64 {
         .unwrap_or(default)
 }
 
-fn cmd_playout(args: &[String]) {
+/// Remove `--ports <layout>` from `args`; `classic` when it is not there.
+fn take_ports(args: &mut Vec<String>) -> Result<PortLayout, String> {
+    if args.iter().any(|a| a.starts_with("--ports=")) {
+        return Err("write --ports <layout>, with a space".into());
+    }
+    let Some(i) = args.iter().position(|a| a == "--ports") else {
+        return Ok(PortLayout::default());
+    };
+    let ports = args.get(i + 1).map_or("", String::as_str).parse()?;
+    args.drain(i..i + 2);
+    if args.iter().any(|a| a == "--ports") {
+        return Err("--ports given twice".into());
+    }
+    Ok(ports)
+}
+
+fn cmd_playout(args: &[String], ports: PortLayout) {
     let games = flag_value(args, "--games", 10_000);
     let seed = flag_value(args, "--seed", 1);
-    let board = Board::standard();
+    let board = Board::standard().with_port_layout(ports);
 
     let t0 = std::time::Instant::now();
     let stats = sim::play_many(seed, games, &board, RandomPolicy::seats);

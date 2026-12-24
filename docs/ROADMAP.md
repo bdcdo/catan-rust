@@ -92,12 +92,3 @@ there is a frozen reference that an outside contributor can reproduce.
 #5, #6, #25 (differential replay against Catanatron and human games), #12
 (CMA-ES), #14, #21, #23, #24 (profiling, fuzzing, cross-engine throughput, a
 record of negative results).
-
-## Known gaps
-
-Found while building the arena; each belongs in `catan-core`.
-
-- **Harbor positions.** `catan-core` spaces harbors 3-3-4 from coastline edge 0,
-  which matches the classic board under none of its twelve symmetries (six of
-  nine harbors coincide at best). The arena moves them (`board.rs`), so a policy
-  trained on core boards meets a slightly different coast. Fix in core.

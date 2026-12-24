@@ -25,7 +25,7 @@ fn adjacent(a: usize, b: usize) -> bool {
 fn assert_well_formed(b: &Board) {
     assert_eq!(sorted(b.hex_resource), sorted(RESOURCE_BAG));
     assert_eq!(sorted(b.port_kind), sorted(STANDARD_PORT_KINDS));
-    assert_eq!(b.port_edges, PORT_EDGES);
+    assert_eq!(b.port_edges, PortLayout::Classic.edges());
     assert_eq!(b.hex_resource[b.desert as usize], DESERT);
     let mut tokens: Vec<u8> = b.hex_number.into_iter().filter(|&n| n != 0).collect();
     assert_eq!(b.hex_number[b.desert as usize], 0);

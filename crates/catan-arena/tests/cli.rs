@@ -88,11 +88,42 @@ fn compare_seats_four_players_in_every_order() {
 }
 
 #[test]
+fn ports_change_the_boards_and_are_named() {
+    let duel = ["duel", "--candidate", "weighted", "--boards", "2"];
+    // Four equal players make the 24 orders of a board one game, so take a few.
+    let mut compare = vec!["compare", "--boards", "3"];
+    for player in ["weighted"; 4] {
+        compare.extend(["--player", player]);
+    }
+    for (name, command) in [("duel", &duel[..]), ("compare", &compare[..])] {
+        let played = |extra: &[&str]| {
+            let file = format!("catan-arena-ports-{name}-{}.jsonl", std::process::id());
+            let path = std::env::temp_dir().join(file);
+            let args = [command, &["--out", path.to_str().unwrap()], extra].concat();
+            let (out, text) = arena(&args);
+            assert!(out.status.success(), "{text}");
+            let lines = std::fs::read_to_string(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            (text, lines)
+        };
+        let (text, lines) = played(&[]);
+        assert!(!text.contains("PORTS"), "{text}");
+        assert!(lines.contains(r#""ports":"classic""#), "{lines}");
+        let (shifted_text, shifted) = played(&["--ports", "shifted"]);
+        assert!(shifted_text.contains("PORTS shifted"), "{shifted_text}");
+        assert!(shifted.contains(r#""ports":"shifted""#), "{shifted}");
+        // The games themselves differ, not only their label.
+        assert_ne!(shifted.replace(r#""shifted""#, r#""classic""#), lines);
+    }
+}
+
+#[test]
 fn mistyped_options_are_refused() {
     for args in [
         &["duel", "--candidat", "random"][..],
         &["duel"],
         &["duel", "--candidate", "nobody"],
+        &["duel", "--candidate", "random", "--ports", "modern"],
         &["duel", "--candidate", "random", "--elo1", "5"],
         &["sprt", "--candidate", "random", "--elo1", "-5"],
         &["sprt", "--candidate", "random", "--boards", "many"],

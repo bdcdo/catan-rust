@@ -54,6 +54,10 @@ class VecEnv:
     number spiral starts and which way it runs), "random_tokens" (the numbers
     too, no adjacent 6/8) or "standard" (one fixed board).
 
+    `ports`: where the nine harbors sit, on any `board`. "classic" is the
+    classic board's positions; "shifted" moves that ring three coastal edges
+    forward.
+
     Every `step` applies one agent action per env, then plays forced moves and
     all other seats in Rust until each env has another agent decision.
 
@@ -88,6 +92,7 @@ class VecEnv:
         shuffle_seats: bool = True,
         auto_reset: bool = True,
         board: str = "shuffled",
+        ports: str = "classic",
         best_rate_only: bool = False,
         max_actions: int = 100_000,
         n_threads: int | None = None,
@@ -149,6 +154,7 @@ def simulate_batch(
     *,
     rotate_seats: bool = True,
     board: str = "shuffled",
+    ports: str = "classic",
     max_actions: int = 100_000,
 ) -> dict[str, Any]:
     """Play whole games in Rust.

@@ -3,6 +3,8 @@ import json
 import numpy as np
 import pytest
 
+from catan_train import features as F
+from catan_train import topology as topo
 from catan_train.env import MockCatanEnv
 from catan_train.policy import BuildFirstPolicy, RandomPolicy
 from experiments import run
@@ -100,7 +102,9 @@ def test_the_committed_configs_are_valid():
 
 
 @pytest.mark.parametrize(
-    "change", [{"eval": {"max_block": 4}}, {"baseline": "no-such.ctnn"}], ids=["eval", "baseline"]
+    "change",
+    [{"eval": {"max_block": 4}}, {"baseline": "no-such.ctnn", "ports": "classic"}],
+    ids=["eval", "baseline"],
 )
 def test_what_would_fail_after_training_fails_before(tmp_path, monkeypatch, change):
     monkeypatch.setattr(run, "train", lambda *a: pytest.fail("trained anyway"))
@@ -134,7 +138,73 @@ def test_experiment_writes_an_append_only_record(tmp_path):
 
     # The exported weights work as the next experiment's baseline.
     config["baseline"] = str(tmp_path / "runs" / record["weights"]["file"])
+    config["ports"] = record["ports"]
     config["stages"] = {}
     again = run.run_experiment(config, tmp_path / "runs", device="cpu")
     assert again["eval"]["games"] == 8
     assert again["weights"]["file"] != record["weights"]["file"]  # baseline left intact
+
+
+# The classic board's nine harbors, as corner pairs; the engine pins the same.
+CLASSIC_HARBORS = [
+    (0, 3),
+    (1, 5),
+    (10, 15),
+    (11, 16),
+    (26, 32),
+    (33, 38),
+    (42, 46),
+    (47, 51),
+    (49, 52),
+]
+
+
+def test_the_mock_deals_the_chosen_ports():
+    assert sorted(topo.EDGE_ENDS[e] for e in topo.PORT_EDGES["classic"]) == CLASSIC_HARBORS
+    for ports, env in (("classic", MockCatanEnv()), ("shifted", MockCatanEnv(ports="shifted"))):
+        edges = topo.PORT_EDGES[ports]
+        obs, _ = env.observe()
+        assert np.flatnonzero(obs.edge[0, :, F.EDGE["port"]]).tolist() == sorted(edges)
+        assert set(env.games[0].port) == {v for e in edges for v in topo.EDGE_ENDS[e]}
+
+
+@pytest.mark.parametrize("change", [{"ports": "modern"}, {"port": "shifted"}])
+def test_unknown_ports_fail_before_training(change):
+    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | change
+    with pytest.raises(ValueError, match="port"):
+        run.validate_config(config)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"baseline": "weights.ctnn"},
+        {"stages": {"ppo": {"share": 1.0, "anchor": "weights.ctnn"}}},
+        {"stages": {"imitation": {"share": 1.0, "data": ["games.npz"]}}},
+    ],
+    ids=["baseline", "anchor", "data"],
+)
+def test_a_config_that_reads_files_states_its_ports(change):
+    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | change
+    with pytest.raises(ValueError, match="needs 'ports'"):
+        run.validate_config(config)
+    run.validate_config(config | {"ports": "shifted"})
+
+
+def test_the_config_picks_the_ports_of_every_env(tmp_path, monkeypatch):
+    dealt = []
+
+    class Spy(MockCatanEnv):
+        def __init__(self, num_envs, ports="classic"):
+            dealt.append(ports)
+            super().__init__(num_envs, ports=ports, max_turns=20)
+
+    monkeypatch.setitem(run.ENVS, "mock", Spy)
+    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | {
+        "ports": "shifted",
+        "stages": {"ppo": {"share": 1.0, "num_envs": 2, "iterations": 1}},
+        "eval": {"num_envs": 2, "max_blocks": 1},
+    }
+    record = run.run_experiment(config, tmp_path, device="cpu")
+    assert dealt == ["shifted", "shifted"]
+    assert record["ports"] == "shifted"

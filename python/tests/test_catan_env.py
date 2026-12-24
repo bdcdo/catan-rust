@@ -10,6 +10,7 @@ from catan_train import actions as A
 from catan_train import data as D
 from catan_train import features as F
 from catan_train import ppo
+from catan_train import topology as topo
 from catan_train.catan_env import CatanEnv
 from catan_train.ctnn import export_ctnn
 from catan_train.exiter import ExItConfig, NativeSearch, torch_evaluator, train_exit
@@ -86,6 +87,14 @@ def test_rust_runs_the_exported_weights_like_pytorch(tmp_path, played):
     np.testing.assert_allclose(policy[obs.mask], want.logits.numpy()[obs.mask], atol=1e-5)
     np.testing.assert_allclose(value, want.value_logits.numpy(), atol=1e-5)
     np.testing.assert_allclose(aux, want.aux.numpy(), atol=1e-5)
+
+
+@pytest.mark.parametrize("ports", ["classic", "shifted"])
+def test_the_engine_puts_ports_where_the_mock_does(ports):
+    obs, _ = CatanEnv(1, ports=ports).observe()
+    corners = {v for e in topo.PORT_EDGES[ports] for v in topo.EDGE_ENDS[e]}
+    # Vertex features 9..15 are the port kind.
+    assert set(np.flatnonzero(obs.vertex[0, :, 9:15].any(-1))) == corners
 
 
 def small_net():
