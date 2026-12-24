@@ -31,9 +31,9 @@ def main(root):
     both = {n: s for n, s in found.items() if len(s) == 2}
     ratios = {n: min(s["head"]) / min(s["base"]) for n, s in both.items()}
 
-    lines = ["| benchmark | base ns, by round | head ns, by round | head/base |", "|---|---|---|---:|"]
+    lines = ["| benchmark | base ns, fastest (slowest) | head ns, fastest (slowest) | head/base |", "|---|---:|---:|---:|"]
     for name in sorted(ratios, key=ratios.get, reverse=True):
-        base, head = (", ".join(f"{ns:.4g}" for ns in both[name][side]) for side in ("base", "head"))
+        base, head = (f"{min(ns):.4g} ({max(ns):.4g})" for ns in (both[name]["base"], both[name]["head"]))
         lines.append(f"| {name} | {base} | {head} | {ratios[name]:.2f} |")
     # A benchmark that only one side has cannot regress, but dropping one is how
     # a slowdown would slip past, so say so.

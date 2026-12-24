@@ -45,6 +45,7 @@ jobs:
   # Relative regression tracking. Runners differ by more than 2x among
   # themselves, so nothing is compared across runs: this job builds the base
   # and the head and measures both, turn about, on the one machine it is on.
+  # What it can and cannot tell apart is under "Benchmarks in CI" in README.md.
   # Like the gate, it blocks on the default branch and only reports on a pull
   # request.
   criterion:
@@ -65,7 +66,10 @@ jobs:
           BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
         run: git worktree add --detach ../base "$BASE"
 
-      # Both are built before either is timed.
+      # Both are built before either is timed. Many short processes rather than
+      # a few long ones: the same binary runs the cheapest benches ~1.5x slower
+      # in some processes than in others, depending on where its stack lands,
+      # and each side needs to draw the fast case at least once.
       - name: Measure the base and the head
         env:
           CRITERION_HOME: ${{ runner.temp }}/criterion
@@ -74,12 +78,14 @@ jobs:
           for dir in ../base .; do
             (cd "$dir" && cargo bench -p catan-core --locked --no-run)
           done
-          for round in 1 2 3; do
+          for round in $(seq 20); do
+            echo "round $round"
             for side in base head; do
               dir=.
               if [ "$side" = base ]; then dir=../base; fi
-              (cd "$dir" && cargo bench -p catan-core --locked -- \
-                --save-baseline "$side-$round" --warm-up-time 1 --measurement-time 2)
+              (cd "$dir" && cargo bench -p catan-core --locked -- --save-baseline "$side-$round" \
+                --noplot --warm-up-time 0.1 --measurement-time 0.2 --nresamples 1000) > round.log 2>&1 \
+                || { cat round.log; exit 1; }
             done
           done
 
