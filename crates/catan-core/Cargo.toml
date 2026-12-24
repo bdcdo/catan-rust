@@ -7,10 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 
 # The two benches below are `harness = false` and are driven by criterion, which
-# takes `--output-format bencher`. The lib and the integration tests use the
-# libtest harness, which rejects that flag — so `cargo bench -p catan-core --
-# --output-format bencher`, the command bench.yml runs, fails before criterion
-# is reached unless they are excluded here.
+# takes flags such as `--save-baseline`. The lib and the integration tests use
+# the libtest harness, which rejects them — so `cargo bench -p catan-core --
+# --save-baseline ..`, as bench.yml runs it, fails before criterion is reached
+# unless they are excluded here.
 [lib]
 bench = false
 
