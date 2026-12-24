@@ -1,0 +1,14 @@
+{
+  "name": "t1-mock-smoke",
+  "tier": "T1",
+  "budget_seconds": 240,
+  "env": "mock",
+  "seed": 1,
+  "baseline": "random",
+  "stages": {
+    "imitation": {"share": 0.4, "num_envs": 16, "teacher_games": 48, "epochs": 4},
+    "ppo": {"share": 0.4, "num_envs": 16, "iterations": 8, "snapshot_every": 2},
+    "exit": {"share": 0.2, "num_envs": 8, "iterations": 1, "games_per_iter": 8, "simulations": 8, "train_steps": 16}
+  },
+  "eval": {"num_envs": 16, "max_blocks": 64}
+}

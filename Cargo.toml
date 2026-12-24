@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/catan-core", "crates/catan-cli", "crates/catan-bots"]
+members = [
+    "crates/catan-core",
+    "crates/catan-cli",
+    "crates/catan-obs",
+    "crates/catan-bots",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +15,7 @@ license = "MIT"
 
 [workspace.dependencies]
 catan-core = { path = "crates/catan-core" }
+catan-obs = { path = "crates/catan-obs" }
 
 # ---------------------------------------------------------------------------
 # Profiles live at the workspace root so every member shares them.

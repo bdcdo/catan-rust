@@ -1,0 +1,13 @@
+{
+  "name": "t2-baseline",
+  "tier": "T2",
+  "env": "mock",
+  "seed": 1,
+  "baseline": "random",
+  "stages": {
+    "imitation": {"share": 0.2, "num_envs": 128, "teacher_games": 4096, "epochs": 40, "batch_size": 1024},
+    "ppo": {"share": 0.5, "num_envs": 128, "iterations": 1000000, "minibatch": 1024},
+    "exit": {"share": 0.3, "num_envs": 64, "iterations": 100000, "games_per_iter": 128, "simulations": 64, "batch_size": 1024}
+  },
+  "eval": {"num_envs": 64, "max_blocks": 2048}
+}
