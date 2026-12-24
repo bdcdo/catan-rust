@@ -237,6 +237,54 @@ Benchmark numbers are only comparable within a single runner class. Do not set
 baseline comparison, and on Zen 1/2 it selects a `pdep` path that is microcoded
 and 6-100x slower than the portable fallback.
 
+### Benchmarks in CI
+
+`.github/workflows/bench.yml` runs two jobs on every push to `main` and every
+pull request. Both block on `main` and only report on a pull request.
+
+- **`gate`** is the absolute floor: 1200 games/s, with no stalemate and
+  `actions/game` inside its band.
+- **`criterion`** asks whether `catan-core` got slower. On one machine it builds
+  the base (`main` before the push, or the pull request's target) and the head,
+  runs each benchmark 20 times a side in alternation, keeps each side's fastest
+  and fails over 1.30x.
+
+The target is that a red `bench` on `main` means the code changed speed, not that
+it landed on a different runner. It is done when all of this holds:
+
+- [x] No figure is compared across runs, and nothing is carried between them.
+- [x] The same code, run repeatedly, raises no alert: 8 runs on 4 CPU models,
+      largest ratio 1.09x.
+- [x] Real changes to `catan-core` that did not slow it raise none: the merges of
+      #34, #36, #38, #47 and #48, replayed in 7 runs, largest ratio 1.18x.
+- [x] A deliberate slowdown is flagged: refreshing the score after every action
+      in `apply`, flagged in 2 of 2 runs, up to 1.79x.
+- [x] A run that compares nothing fails, and a benchmark that only one side has
+      is listed.
+- [x] Every push to `main` is measured: only pull request runs cancel each other.
+
+Known limits:
+
+- Anything under 1.30x passes, and each push is compared only with the one
+  before, so small slowdowns can add up unseen.
+- A microbenchmark can move without its source changing, because the compiler
+  lays the new binary out differently. Read a lone alert next to `playout`.
+- `apply/*`, `production/distribute` and `state/copy` run about 1.5x slower in
+  some processes than in others. A side whose 20 processes all draw the slow
+  case would raise a false alert; that should be rare, not impossible.
+- The converse: the slowdown above costs `playout` only 7%, and it is the
+  microbenchmarks that catch it.
+- The benchmarks measure positions from a seeded game. A change to the rules or
+  to board generation makes the base and the head time different positions, and
+  a position the game never reaches is skipped without notice: since the ports
+  moved (#46), that is `apply/city`.
+- A red run is not repeated: the next push is compared with the slow code, so
+  somebody has to act on the first one.
+- Only `catan-core` is measured. CI does not run the `catan-bots` and `catan-nn`
+  benchmarks.
+- Runners do 9000 to 14 000 games/s, so the gate's floor only trips on a slowdown
+  of about 8x.
+
 ## License
 
 MIT ([LICENSE](LICENSE)), with one exception. These files are ported from
