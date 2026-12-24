@@ -10,6 +10,7 @@ use catan_core::rng;
 use catan_core::rules;
 use catan_core::sim::MAX_ACTIONS;
 use catan_core::state::{GameState, Phase};
+use catan_core::view::PlayerView;
 use catan_obs::{BeliefTracker, ObserverView};
 use common::{Game, assert_valid};
 
@@ -25,7 +26,8 @@ fn play_out(mut s: GameState, board: &Board, seed: u64) {
             "a sampled world stalled in {:?}",
             s.phase
         );
-        let k = policy.choose(&s, board, &legal, legal.count());
+        let view = PlayerView::to_act(&s);
+        let k = policy.choose(view, board, &legal, legal.count());
         rules::apply(&mut s, board, legal.select(k));
         assert_valid(&s, board);
     }

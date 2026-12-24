@@ -70,6 +70,7 @@ name = "catan-arena"
 version = "0.1.0"
 dependencies = [
  "catan-core",
+ "catan-obs",
  "serde_json",
  "sha2",
 ]

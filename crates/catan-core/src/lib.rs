@@ -24,8 +24,10 @@ pub mod rules;
 pub mod sim;
 pub mod state;
 pub mod topology;
+pub mod view;
 
 pub use action::Action;
 pub use board::Board;
 pub use legal::LegalActions;
 pub use state::{GameState, N_PLAYERS, Phase, PlayerState};
+pub use view::{PlayerView, SeatView};

@@ -526,8 +526,6 @@ struct Game<P> {
     id: String,
     board: Board,
     policy: P,
-    /// Draws the hidden cards of each decision's state.
-    rng: u64,
 }
 
 impl<P: Policy, F: FnMut(u64) -> P> AgentSession<P, F> {
@@ -583,7 +581,6 @@ impl<P: Policy, F: FnMut(u64) -> P> AgentSession<P, F> {
                     id: id.into(),
                     board,
                     policy: (self.make)(mixed),
-                    rng: mixed,
                 });
                 Some(json!({"type": "ready", "game_id": id}))
             }
@@ -597,8 +594,7 @@ impl<P: Policy, F: FnMut(u64) -> P> AgentSession<P, F> {
                 if message["state"].is_null() {
                     return failure("malformed", "decide without state".into());
                 }
-                let state = match view::decode(&message["state"], &game.board, legal, &mut game.rng)
-                {
+                let state = match view::decode(&message["state"], &game.board, legal) {
                     Ok(state) => state,
                     Err(e) => return failure("malformed", e),
                 };

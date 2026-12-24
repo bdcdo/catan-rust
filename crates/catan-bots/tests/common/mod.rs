@@ -1,7 +1,7 @@
 //! Positions drawn from real games.
 
 use catan_core::policy::{Policy, RandomPolicy};
-use catan_core::{Board, GameState, Phase, rules};
+use catan_core::{Board, GameState, Phase, PlayerView, rules};
 
 /// Decision positions from random games on shuffled boards: every `stride`-th
 /// one, from `games` games.
@@ -21,7 +21,7 @@ pub fn positions(games: u64, stride: usize) -> Vec<(Board, GameState)> {
                     out.push((board.clone(), s));
                 }
                 decisions += 1;
-                k = policy.choose(&s, &board, &la, n);
+                k = policy.choose(PlayerView::to_act(&s), &board, &la, n);
             }
             rules::apply(&mut s, &board, la.select(k));
         }
