@@ -97,9 +97,6 @@ The test reproduces these; `catan-core` keeps to the rules.
   draw, and that outcome leaves the position unchanged.
 - A steal gives each resource one fifth.
 
-Their nine port positions are also not `catan-core`'s: three sit one coastal
-edge further on. The test takes the positions from the dump.
-
 Two faults in their search are mended in the reference rather than reproduced:
 
 - `execute_spectrum` passes no outcome for a roll or a purchase, so each of the
@@ -135,12 +132,15 @@ them, one seat against three, over 1,000 games (25% is even):
 | 3 (discarded) | 1.081 to 1.054 | 22.3 | 21.6 |
 
 The code has the weights of round 2. Log-loss compares within a row only, since
-each round plays its own games. The priors are still hand-set.
+each round plays its own games. The priors are still hand-set. These games had
+the ports in the layout now called `shifted`, the only one there was then.
 
 ## Ladder
 
 One challenger against three copies of the field, seats and shuffled boards
-rotated, seed 1, 400 games per row. A fair share is 25%.
+rotated, seed 1, 400 games per row. A fair share is 25%. Both tables were
+measured with the ports in the layout now called `shifted`; the commands below
+deal the classic positions, so they play other games.
 
 | challenger | field (x3) | win % | Wilson 95% | decisions/game | ms/game |
 |---|---|---:|---|---:|---:|

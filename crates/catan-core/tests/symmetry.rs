@@ -123,7 +123,13 @@ fn actions_permute_one_to_one() {
 
 #[test]
 fn boards_permute_with_their_ports() {
-    let board = Board::random_tokens(11);
+    for layout in PortLayout::ALL {
+        check_permuted_ports(layout);
+    }
+}
+
+fn check_permuted_ports(layout: PortLayout) {
+    let board = Board::random_tokens(11).with_port_layout(layout);
     let mut keep_the_port_frame = Vec::new();
     for s in 0..N_SYMMETRIES {
         let b = permute_board(s, &board);
@@ -148,13 +154,18 @@ fn boards_permute_with_their_ports() {
         for t in 0..N_SYMMETRIES {
             assert_eq!(permute_board(t, &b), permute_board(compose(t, s), &board));
         }
-        if b.port_edges == PORT_EDGES {
+        if b.port_edges == layout.edges() {
             keep_the_port_frame.push(s);
         }
     }
     assert_eq!(board, permute_board(0, &board));
-    // The frame only has the three-fold symmetry of its 2, 2, 3 gaps.
-    assert_eq!(keep_the_port_frame, vec![0, 2, 4]);
+    // The ring of 2, 2, 3 gaps repeats every 120 degrees. Whether a mirror also
+    // keeps it depends on where the ring starts.
+    let expected: &[usize] = match layout {
+        PortLayout::Classic => &[0, 2, 4, 7, 9, 11],
+        PortLayout::Shifted => &[0, 2, 4],
+    };
+    assert_eq!(keep_the_port_frame, expected, "{layout:?}");
 }
 
 /// The state on the mirrored board. The generator is copied untouched, so the

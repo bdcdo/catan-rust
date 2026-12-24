@@ -4,10 +4,15 @@ All of it is one core, `rustc 1.94.1`, `--profile bench` (fat LTO, one codegen
 unit). Reproduce with:
 
 ```sh
-cargo run -p catan-cli --release -- playout --games 20000 --seed 1
+cargo run -p catan-cli --release -- playout --games 20000 --seed 1 --ports shifted
 cargo test --profile bench --test throughput_gate -- --ignored --nocapture
 cargo bench -p catan-core
 ```
+
+Every game count below was measured with the ports in the layout now called
+`shifted`, the only one there was then. `playout` deals the classic positions
+unless told `--ports shifted`, and the two play different games. The throughput
+gate and the benches play the default board, so they are on classic ports now.
 
 Benchmark numbers are only comparable within a single runner class, and this
 file holds **four separate measurement sessions on different machines**.
@@ -46,7 +51,7 @@ has moved a rule and is a bug.
 
 Measured at this commit, on one core of **box C** — a third machine, not either
 of the two below, and in particular not box B despite sharing its clock.
-Reproduce with `catan-cli playout --games 20000 --seed 1`.
+Reproduce with `catan-cli playout --games 20000 --seed 1 --ports shifted`.
 
 | | measured | target | Catanatron (Python) |
 |---|---:|---:|---:|
