@@ -104,9 +104,7 @@ fn bench_apply(c: &mut Criterion) {
     g.throughput(Throughput::Elements(1));
 
     for kind in 0..N_KINDS as u8 {
-        let Some((s, a)) = corpus.kind(kind) else {
-            continue;
-        };
+        let (s, a) = corpus.kind(kind);
         g.bench_function(KIND_NAMES[kind as usize], |b| {
             b.iter(|| {
                 let mut next = black_box(s);

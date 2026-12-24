@@ -2,10 +2,10 @@
 
 bench.yml saves each round as a baseline named `base-N` or `head-N`. Times are
 per element of the benchmark's throughput, so that `random_4p_actions` is per
-action and longer games do not move it (`random_4p_games` is per game). A side's
-figure for a benchmark is its fastest round, because whatever else a shared
-runner is doing can only add time. Exits 1 if any benchmark got slower than the
-limit, or if there was nothing to compare.
+action and longer games do not move it. A side's figure for a benchmark is its
+fastest round, because whatever else a shared runner is doing can only add time.
+Exits 1 if any benchmark got slower than the limit, or if there was nothing to
+compare.
 """
 
 import json
