@@ -11,9 +11,8 @@ mod value;
 pub use features::{Features, extract};
 pub use value::{ValueWeights, score};
 
-use catan_core::{Board, LegalActions, N_PLAYERS};
-
-use crate::view::PlayerView;
+use catan_core::{Board, LegalActions, N_PLAYERS, Phase};
+use catan_obs::{ObserverView, absolute_seat};
 
 /// What an evaluator says about a position.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,33 +28,33 @@ pub struct Evaluation {
 }
 
 pub trait Evaluator {
-    /// Priors over `la`, the actions of `view.current()`, and the value vector,
-    /// both from what `view.seat()` knows. Priors are only meaningful when the
-    /// two are the same seat.
-    fn evaluate(&mut self, view: &PlayerView<'_>, board: &Board, la: &LegalActions) -> Evaluation;
+    /// Priors over `la`, the actions of the seat to move, and the value
+    /// vector, both from what `view.seat` knows. Priors are only meaningful
+    /// when the two are the same seat.
+    fn evaluate(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> Evaluation;
 
     /// The value vector alone, for leaves.
-    fn value(&mut self, view: &PlayerView<'_>, board: &Board) -> [f32; N_PLAYERS] {
+    fn value(&mut self, view: &ObserverView, board: &Board) -> [f32; N_PLAYERS] {
         self.evaluate(view, board, &LegalActions::EMPTY).value
     }
 }
 
-/// One number for `view.seat()`, for the searches that rank positions by a
+/// One number for `view.seat`, for the searches that rank positions by a
 /// scalar. [`ValueWeights`] scores on Catanatron's own scale, which a
 /// probability cannot hold; any [`Evaluator`] scores by its value head.
 pub trait Score {
-    fn score(&mut self, view: &PlayerView<'_>, board: &Board) -> f64;
+    fn score(&mut self, view: &ObserverView, board: &Board) -> f64;
 }
 
 impl Score for ValueWeights {
-    fn score(&mut self, view: &PlayerView<'_>, board: &Board) -> f64 {
-        value::score(&extract(view, board, view.seat() as usize), self)
+    fn score(&mut self, view: &ObserverView, board: &Board) -> f64 {
+        value::score(&extract(view, board, view.seat as usize), self)
     }
 }
 
 impl<E: Evaluator> Score for E {
-    fn score(&mut self, view: &PlayerView<'_>, board: &Board) -> f64 {
-        f64::from(self.value(view, board)[view.seat() as usize])
+    fn score(&mut self, view: &ObserverView, board: &Board) -> f64 {
+        f64::from(self.value(view, board)[view.seat as usize])
     }
 }
 
@@ -77,16 +76,18 @@ impl Default for HeuristicEvaluator {
 }
 
 impl Evaluator for HeuristicEvaluator {
-    fn evaluate(&mut self, view: &PlayerView<'_>, board: &Board, la: &LegalActions) -> Evaluation {
+    fn evaluate(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> Evaluation {
         Evaluation {
             priors: priors::priors(view, board, la),
             value: self.value(view, board),
         }
     }
 
-    fn value(&mut self, view: &PlayerView<'_>, board: &Board) -> [f32; N_PLAYERS] {
-        if let Some(w) = view.winner() {
-            return std::array::from_fn(|p| if p == w as usize { 1.0 } else { 0.0 });
+    fn value(&mut self, view: &ObserverView, board: &Board) -> [f32; N_PLAYERS] {
+        // Only the turn owner can win.
+        if view.phase == Phase::GameOver {
+            let winner = absolute_seat(view.seat, view.turn_owner) as usize;
+            return std::array::from_fn(|p| if p == winner { 1.0 } else { 0.0 });
         }
         let z: [f64; N_PLAYERS] =
             std::array::from_fn(|p| score(&extract(view, board, p), &self.weights));

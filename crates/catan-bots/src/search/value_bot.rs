@@ -5,11 +5,11 @@
 //! this one takes the expectation.
 
 use catan_core::{Action, Board, GameState, LegalActions};
+use catan_obs::ObserverView;
 
-use super::Search;
+use super::{Determinizer, FromView, Search};
 use crate::chance::{candidates, index_of, is_continuation, outcomes};
 use crate::eval::{Score, ValueWeights};
-use crate::view::{PlayerView, UniformDeterminizer};
 
 #[derive(Clone, Debug)]
 pub struct ValueFunctionBot<S = ValueWeights> {
@@ -36,7 +36,7 @@ impl<S: Score> ValueFunctionBot<S> {
                 }
                 best
             } else {
-                self.scorer.score(&PlayerView::new(&next, me), board)
+                self.scorer.score(&ObserverView::of(&next, me), board)
             };
             total += p * v;
         }
@@ -45,14 +45,14 @@ impl<S: Score> ValueFunctionBot<S> {
 }
 
 impl<S: Score> Search for ValueFunctionBot<S> {
-    fn decide(&mut self, view: &PlayerView<'_>, board: &Board, la: &LegalActions) -> u32 {
+    fn decide(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> u32 {
         if la.count() == 1 {
             return 0;
         }
-        let s = super::sample_world(&mut UniformDeterminizer, view, board, &mut self.rng);
+        let s = FromView.sample(view, board, &mut self.rng);
         let mut best: Option<(f64, Action)> = None;
         for a in candidates(&s, la) {
-            let v = self.expected(&s, board, a, view.seat());
+            let v = self.expected(&s, board, a, view.seat);
             // Strictly greater: ties go to the first in canonical order.
             if best.is_none_or(|(b, _)| v > b) {
                 best = Some((v, a));

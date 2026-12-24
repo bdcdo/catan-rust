@@ -1,9 +1,10 @@
 //! Time per decision of each bot, on one mid-game position.
 
+use catan_bots::Search;
 use catan_bots::bot::Kind;
-use catan_bots::{PlayerView, Search};
 use catan_core::policy::RandomPolicy;
 use catan_core::{Board, GameState, Phase, policy::Policy, rules};
+use catan_obs::ObserverView;
 use criterion::{Criterion, criterion_group, criterion_main};
 
 /// The first `Main` position after turn 60 of a fixed random game with plenty
@@ -31,7 +32,7 @@ fn decide(c: &mut Criterion) {
     let board = Board::standard();
     let s = midgame(&board);
     let la = rules::generate(&s);
-    let view = PlayerView::new(&s, s.current);
+    let view = ObserverView::of(&s, s.current);
     for kind in Kind::ALL {
         let bot = kind.build(1);
         c.bench_function(&format!("decide/{}", kind.name()), |b| {

@@ -1,5 +1,5 @@
-//! System 2: looking ahead. Every search runs in worlds built by
-//! [`crate::view::PlayerView::world`].
+//! System 2: looking ahead. Every search runs in worlds sampled by a
+//! [`Determinizer`].
 
 mod alphabeta;
 mod mcts;
@@ -12,25 +12,36 @@ pub use turn::{TurnConfig, TurnSearchBot};
 pub use value_bot::ValueFunctionBot;
 
 use catan_core::{Board, GameState, LegalActions};
-
-use crate::view::{Determinizer, PlayerView};
+use catan_obs::{BeliefTracker, ObserverView};
 
 /// System 2, or the lack of it: anything that picks a move from what its seat
 /// may see. The baselines that do not look ahead implement it too.
 pub trait Search {
     /// The index into `la` of the chosen action.
-    fn decide(&mut self, view: &PlayerView<'_>, board: &Board, la: &LegalActions) -> u32;
+    fn decide(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> u32;
 }
 
-/// Sample one world consistent with `view`, seeding it from the bot's stream.
-fn sample_world<D: Determinizer>(
-    determinizer: &mut D,
-    view: &PlayerView<'_>,
-    board: &Board,
-    rng: &mut u64,
-) -> GameState {
-    let hidden = determinizer.sample(view, rng);
-    let seed = (u64::from(catan_core::rng::next_u32(rng)) << 32)
-        | u64::from(catan_core::rng::next_u32(rng));
-    view.world(board, &hidden, seed)
+/// The plug for a belief model: propose a full state the observer cannot tell
+/// from the real one, with dice seeded from `rng`. It receives only the view,
+/// so an implementation cannot peek.
+pub trait Determinizer {
+    fn sample(&mut self, view: &ObserverView, board: &Board, rng: &mut u64) -> GameState;
+}
+
+/// A tracker fed with the game's events samples by counting cards.
+impl Determinizer for BeliefTracker {
+    fn sample(&mut self, view: &ObserverView, board: &Board, rng: &mut u64) -> GameState {
+        self.determinize(view, board, rng)
+    }
+}
+
+/// Sampling with no history, which is all a
+/// [`Policy`](catan_core::policy::Policy) has: it is not handed the events.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FromView;
+
+impl Determinizer for FromView {
+    fn sample(&mut self, view: &ObserverView, board: &Board, rng: &mut u64) -> GameState {
+        BeliefTracker::from_view(view).determinize(view, board, rng)
+    }
 }

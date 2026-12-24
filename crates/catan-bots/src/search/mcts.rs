@@ -10,11 +10,11 @@
 use std::time::{Duration, Instant};
 
 use catan_core::{Action, Board, GameState, LegalActions, N_PLAYERS, Phase, rules};
+use catan_obs::ObserverView;
 
-use super::Search;
+use super::{Determinizer, FromView, Search};
 use crate::chance::{candidates, index_of, resolve_discards};
 use crate::eval::Evaluator;
-use crate::view::{Determinizer, PlayerView, UniformDeterminizer};
 
 /// "No node" in the arena's links.
 const NIL: u32 = u32::MAX;
@@ -74,7 +74,7 @@ impl Node {
 }
 
 #[derive(Clone)]
-pub struct SoIsmctsBot<E, D = UniformDeterminizer> {
+pub struct SoIsmctsBot<E, D = FromView> {
     pub config: MctsConfig,
     pub evaluator: E,
     pub determinizer: D,
@@ -88,7 +88,7 @@ impl<E: Evaluator> SoIsmctsBot<E> {
         SoIsmctsBot {
             config: MctsConfig::default(),
             evaluator,
-            determinizer: UniformDeterminizer,
+            determinizer: FromView,
             rng: catan_core::rng::seed_state(seed),
             arena: Vec::new(),
         }
@@ -119,7 +119,7 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
             let priors = if actions.len() == 1 {
                 None
             } else {
-                let view = PlayerView::new(s, s.current);
+                let view = ObserverView::of(s, s.current);
                 Some(self.evaluator.evaluate(&view, board, la).priors)
             };
             for (slot, &a) in found.iter_mut().zip(actions) {
@@ -186,7 +186,7 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
             // Chance is resolved by the world's own generator.
             rules::apply(&mut s, board, self.arena[at as usize].action);
         }
-        let value = self.evaluator.value(&PlayerView::new(&s, observer), board);
+        let value = self.evaluator.value(&ObserverView::of(&s, observer), board);
         for &i in path.iter() {
             let node = &mut self.arena[i as usize];
             node.visits += 1;
@@ -198,18 +198,18 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
 }
 
 impl<E: Evaluator, D: Determinizer> Search for SoIsmctsBot<E, D> {
-    fn decide(&mut self, view: &PlayerView<'_>, board: &Board, la: &LegalActions) -> u32 {
+    fn decide(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> u32 {
         if la.count() == 1 {
             return 0;
         }
-        let observer = view.seat();
+        let observer = view.seat;
         self.arena.clear();
         self.arena.push(Node::new(Action::new(0, 0), observer, 1.0));
         let mut path = Vec::new();
         let start = Instant::now();
         let mut done = 0u32;
         loop {
-            let s = super::sample_world(&mut self.determinizer, view, board, &mut self.rng);
+            let s = self.determinizer.sample(view, board, &mut self.rng);
             self.iterate(s, board, observer, &mut path);
             done += 1;
             let spent = match self.config.time_budget {

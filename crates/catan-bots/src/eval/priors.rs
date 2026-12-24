@@ -7,13 +7,13 @@
 use catan_core::action::*;
 use catan_core::cards::*;
 use catan_core::topology::*;
-use catan_core::{Action, Board, LegalActions, N_PLAYERS};
+use catan_core::{Action, Board, LegalActions};
+use catan_obs::{ObserverView, relative_seat};
 
 use super::features::bits;
-use crate::view::PlayerView;
 
-/// Priors for the actions of `view.current()`, which should be the viewer.
-pub(super) fn priors(view: &PlayerView<'_>, board: &Board, la: &LegalActions) -> Vec<f32> {
+/// Priors for the actions of the seat to move, which should be the viewer.
+pub(super) fn priors(view: &ObserverView, board: &Board, la: &LegalActions) -> Vec<f32> {
     let logits: Vec<f32> = (0..la.count())
         .map(|k| logit(view, board, la.select(k)))
         .collect();
@@ -52,15 +52,15 @@ fn shortfall(hand: [u8; N_RESOURCES]) -> u8 {
         .sum()
 }
 
-fn logit(view: &PlayerView<'_>, board: &Board, a: Action) -> f32 {
+fn logit(view: &ObserverView, board: &Board, a: Action) -> f32 {
     let arg = a.arg() as usize;
-    let hand = view.hand();
+    let hand = view.hand;
     match a.kind() {
         K_BUILD_CITY => 6.0 + pips(board, arg) * 0.2,
         K_BUILD_SETTLEMENT => 5.0 + pips(board, arg) * 0.3,
         K_BUILD_ROAD => {
             // Where the road leads: an open corner at either end, or one step on.
-            let open = !view.blocked() & MASK_54;
+            let open = !view.blocked & MASK_54;
             let mut best = 0.0f32;
             for v in bits(EDGE_END_MASK[arg]) {
                 if open & (1 << v) != 0 {
@@ -89,11 +89,10 @@ fn logit(view: &PlayerView<'_>, board: &Board, a: Action) -> f32 {
             // Pips denied to rivals, weighted up for the leaders, minus our own.
             let corners = HEX_INTERSECTIONS[arg];
             let mut swing = 0.0;
-            for p in 0..N_PLAYERS {
-                let public = view.player(p);
+            for (rel, public) in view.seats.iter().enumerate() {
                 let count = (corners & public.settlements).count_ones()
                     + 2 * (corners & public.cities).count_ones();
-                let weight = if p == view.current() as usize {
+                let weight = if rel == view.current as usize {
                     -2.0
                 } else {
                     0.5 + f32::from(public.public_vps) * 0.1
@@ -103,8 +102,8 @@ fn logit(view: &PlayerView<'_>, board: &Board, a: Action) -> f32 {
             1.0 + swing * hex_pips(board, arg) * 0.2
         }
         K_STEAL_FROM => {
-            let victim = view.player(arg);
-            1.0 + f32::from(victim.public_vps) * 0.3 + victim.hand_size as f32 * 0.05
+            let victim = &view.seats[usize::from(relative_seat(view.seat, arg as u8))];
+            1.0 + f32::from(victim.public_vps) * 0.3 + f32::from(victim.hand_size) * 0.05
         }
         K_CHOOSE_RESOURCE => {
             let mut after = hand;

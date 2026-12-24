@@ -61,7 +61,9 @@ name = "catan-bots"
 version = "0.1.0"
 dependencies = [
  "catan-core",
+ "catan-obs",
  "criterion",
+ "serde_json",
 ]
 
 [[package]]

@@ -2,7 +2,7 @@
 // Ported from Catanatron (https://github.com/bcollazo/catanatron).
 
 //! The features of Catanatron's `base_fn` (`players/value.py` and
-//! `features.py` at `d3f4ad05`), computed from a [`PlayerView`].
+//! `features.py` at `d3f4ad05`), computed from an [`ObserverView`].
 //!
 //! For a seat other than the viewer's, the two features that need the cards'
 //! identities (`hand_synergy`, `vp_cards`) are zero. Catanatron itself only
@@ -11,8 +11,7 @@
 use catan_core::cards::*;
 use catan_core::topology::*;
 use catan_core::{Board, N_PLAYERS};
-
-use crate::view::PlayerView;
+use catan_obs::{ObserverView, SeatView, relative_seat};
 
 /// Catanatron's `TRANSLATE_VARIETY`: a new resource is worth four production
 /// points.
@@ -39,10 +38,11 @@ pub struct Features {
     pub vp_cards: f64,
 }
 
-pub fn extract(view: &PlayerView<'_>, board: &Board, seat: usize) -> Features {
-    let me = view.player(seat);
+/// The features of the seat at absolute index `seat`.
+pub fn extract(view: &ObserverView, board: &Board, seat: usize) -> Features {
+    let me = public(view, seat);
     let buildings = me.settlements | me.cities;
-    let own = seat == view.seat() as usize;
+    let own = seat == view.seat as usize;
 
     let production = production(view, board, seat);
     let variety = production.iter().filter(|&&p| p != 0.0).count() as f64;
@@ -50,12 +50,12 @@ pub fn extract(view: &PlayerView<'_>, board: &Board, seat: usize) -> Features {
 
     // Reachability: the nodes this seat could own, against those its roads
     // already touch (level 0) and those one road further (level 1).
-    let buildable = !view.blocked() & MASK_54;
+    let buildable = !view.blocked & MASK_54;
     let zero = me.road_ends | buildings;
-    let enemy_nodes = view.occupied() & !buildings;
+    let enemy_nodes = view.occupied & !buildings;
     let mut enemy_roads = 0u128;
     for p in (0..N_PLAYERS).filter(|&p| p != seat) {
-        enemy_roads |= view.player(p).roads;
+        enemy_roads |= public(view, p).roads;
     }
     let mut one = zero;
     for v in bits(zero & !enemy_nodes) {
@@ -76,11 +76,8 @@ pub fn extract(view: &PlayerView<'_>, board: &Board, seat: usize) -> Features {
     }
 
     let (hand_synergy, vp_cards) = if own {
-        let hand = view.hand();
-        (
-            synergy(hand),
-            f64::from(view.devs()[VICTORY_POINT as usize]),
-        )
+        let hand = view.hand;
+        (synergy(hand), f64::from(view.devs[VICTORY_POINT as usize]))
     } else {
         (0.0, 0.0)
     };
@@ -102,6 +99,10 @@ pub fn extract(view: &PlayerView<'_>, board: &Board, seat: usize) -> Features {
     }
 }
 
+fn public(view: &ObserverView, seat: usize) -> &SeatView {
+    &view.seats[usize::from(relative_seat(view.seat, seat as u8))]
+}
+
 /// How close the hand is to a city and to a settlement.
 fn synergy(hand: [u8; N_RESOURCES]) -> f64 {
     let short = |r: u8, need: u8| f64::from(need.saturating_sub(hand[r as usize]));
@@ -119,14 +120,14 @@ fn probability(number: u8) -> f64 {
 
 /// Expected cards per roll, per resource, for one seat: cities count twice and
 /// the robbed hex not at all.
-fn production(view: &PlayerView<'_>, board: &Board, seat: usize) -> [f64; N_RESOURCES] {
-    let p = view.player(seat);
+fn production(view: &ObserverView, board: &Board, seat: usize) -> [f64; N_RESOURCES] {
+    let p = public(view, seat);
     let mut out = [0.0; N_RESOURCES];
     for (mask, weight) in [(p.settlements, 1.0), (p.cities, 2.0)] {
         for v in bits(mask) {
             for &h in INTERSECTION_HEXES[v].iter().filter(|&&h| h != NONE) {
                 let r = board.hex_resource[h as usize];
-                if r != DESERT && h != view.robber() {
+                if r != DESERT && h != view.robber {
                     out[r as usize] += weight * probability(board.hex_number[h as usize]);
                 }
             }

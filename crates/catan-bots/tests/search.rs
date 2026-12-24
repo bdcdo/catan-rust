@@ -8,9 +8,10 @@ use std::time::Duration;
 use catan_bots::bot::Kind;
 use catan_bots::chance::{candidates, outcomes, resolve_discards};
 use catan_bots::search::{ExpectiAlphaBetaBot, SoIsmctsBot, ValueFunctionBot};
-use catan_bots::{Evaluator, HeuristicEvaluator, PlayerView, Search, ValueWeights};
+use catan_bots::{Evaluator, HeuristicEvaluator, Search, ValueWeights};
 use catan_core::action::{K_BUY_DEV, K_ROLL, K_STEAL_FROM};
 use catan_core::{GameState, Phase, rules};
+use catan_obs::ObserverView;
 
 /// Equal in everything but the generator, which has no accessor.
 fn same_position(a: &GameState, b: &GameState) -> bool {
@@ -78,7 +79,7 @@ fn evaluations_are_distributions() {
     let mut eval = HeuristicEvaluator::default();
     for (board, s) in common::positions(5, 5) {
         let la = rules::generate(&s);
-        let e = eval.evaluate(&PlayerView::new(&s, s.current), &board, &la);
+        let e = eval.evaluate(&ObserverView::of(&s, s.current), &board, &la);
         assert_eq!(e.priors.len(), la.count() as usize);
         assert!((e.priors.iter().sum::<f32>() - 1.0).abs() < 1e-4);
         assert!((e.value.iter().sum::<f32>() - 1.0).abs() < 1e-4);
@@ -90,7 +91,7 @@ fn evaluations_are_distributions() {
 fn every_bot_is_deterministic_under_a_seed() {
     for (i, (board, s)) in common::positions(3, 29).into_iter().enumerate() {
         let la = rules::generate(&s);
-        let view = PlayerView::new(&s, s.current);
+        let view = ObserverView::of(&s, s.current);
         for kind in Kind::ALL {
             let first = kind.build(i as u64).decide(&view, &board, &la);
             assert!(first < la.count());
@@ -110,7 +111,7 @@ fn every_bot_is_deterministic_under_a_seed() {
 fn a_spent_time_budget_leaves_depth_one_and_one_iteration() {
     for (board, s) in common::positions(2, 29) {
         let la = rules::generate(&s);
-        let view = PlayerView::new(&s, s.current);
+        let view = ObserverView::of(&s, s.current);
 
         let mut timed = ExpectiAlphaBetaBot::new(5);
         timed.time_budget = Some(Duration::ZERO);
@@ -137,7 +138,7 @@ fn a_spent_time_budget_leaves_depth_one_and_one_iteration() {
 fn an_evaluator_drives_the_scalar_searches_too() {
     let (board, s) = common::positions(1, 1).swap_remove(40);
     let la = rules::generate(&s);
-    let view = PlayerView::new(&s, s.current);
+    let view = ObserverView::of(&s, s.current);
     let eval = HeuristicEvaluator::default;
     let one_ply = ValueFunctionBot::new(1, eval()).decide(&view, &board, &la);
     let two_ply = ExpectiAlphaBetaBot::with_scorer(1, eval()).decide(&view, &board, &la);

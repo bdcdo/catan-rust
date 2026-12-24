@@ -9,11 +9,11 @@ use std::collections::HashMap;
 
 use catan_core::action::{K_END_TURN, K_ROLL};
 use catan_core::{Action, Board, GameState, LegalActions, Phase, rules};
+use catan_obs::ObserverView;
 
-use super::Search;
+use super::{Determinizer, FromView, Search};
 use crate::chance::{candidates, index_of, outcomes, resolve_discards};
 use crate::eval::Evaluator;
-use crate::view::{Determinizer, PlayerView, UniformDeterminizer};
 
 #[derive(Clone, Copy, Debug)]
 pub struct TurnConfig {
@@ -39,7 +39,7 @@ impl Default for TurnConfig {
 }
 
 #[derive(Clone)]
-pub struct TurnSearchBot<E, D = UniformDeterminizer> {
+pub struct TurnSearchBot<E, D = FromView> {
     pub config: TurnConfig,
     pub evaluator: E,
     pub determinizer: D,
@@ -51,7 +51,7 @@ impl<E: Evaluator> TurnSearchBot<E> {
         TurnSearchBot {
             config: TurnConfig::default(),
             evaluator,
-            determinizer: UniformDeterminizer,
+            determinizer: FromView,
             rng: catan_core::rng::seed_state(seed),
         }
     }
@@ -72,13 +72,13 @@ struct Lookahead<'a, E> {
 
 impl<E: Evaluator> Lookahead<'_, E> {
     fn leaf(&mut self, s: &GameState) -> f64 {
-        let view = PlayerView::new(s, self.me);
+        let view = ObserverView::of(s, self.me);
         f64::from(self.evaluator.value(&view, self.board)[self.me as usize])
     }
 
     /// The candidates worth trying, best prior first.
     fn shortlist(&mut self, s: &GameState, la: &LegalActions) -> Vec<Action> {
-        let view = PlayerView::new(s, self.me);
+        let view = ObserverView::of(s, self.me);
         let priors = self.evaluator.evaluate(&view, self.board, la).priors;
         let mut ranked: Vec<(f32, Action)> = candidates(s, la)
             .into_iter()
@@ -140,18 +140,18 @@ impl<E: Evaluator> Lookahead<'_, E> {
 }
 
 impl<E: Evaluator, D: Determinizer> Search for TurnSearchBot<E, D> {
-    fn decide(&mut self, view: &PlayerView<'_>, board: &Board, la: &LegalActions) -> u32 {
+    fn decide(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> u32 {
         if la.count() == 1 {
             return 0;
         }
         let mut totals: Vec<(Action, f64)> = Vec::new();
         for _ in 0..self.config.worlds.max(1) {
-            let s = super::sample_world(&mut self.determinizer, view, board, &mut self.rng);
+            let s = self.determinizer.sample(view, board, &mut self.rng);
             let mut search = Lookahead {
                 board,
                 evaluator: &mut self.evaluator,
                 config: self.config,
-                me: view.seat(),
+                me: view.seat,
                 turn: s.turn,
                 nodes: 0,
                 seen: HashMap::new(),

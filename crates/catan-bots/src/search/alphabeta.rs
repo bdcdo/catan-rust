@@ -7,11 +7,11 @@
 use std::time::{Duration, Instant};
 
 use catan_core::{Action, Board, GameState, LegalActions, Phase, rules};
+use catan_obs::ObserverView;
 
-use super::Search;
+use super::{Determinizer, FromView, Search};
 use crate::chance::{candidates, index_of, is_continuation, outcomes, resolve_discards};
 use crate::eval::{Score, ValueWeights};
-use crate::view::{PlayerView, UniformDeterminizer};
 
 /// Deepest iteration tried under a time budget.
 const MAX_DEPTH: u32 = 16;
@@ -55,7 +55,7 @@ impl<S: Score> ExpectiAlphaBetaBot<S> {
     }
 
     fn leaf(&mut self, s: &GameState, board: &Board, me: u8) -> f64 {
-        self.scorer.score(&PlayerView::new(s, me), board)
+        self.scorer.score(&ObserverView::of(s, me), board)
     }
 
     fn node(
@@ -150,13 +150,13 @@ impl<S: Score> ExpectiAlphaBetaBot<S> {
 }
 
 impl<S: Score> Search for ExpectiAlphaBetaBot<S> {
-    fn decide(&mut self, view: &PlayerView<'_>, board: &Board, la: &LegalActions) -> u32 {
+    fn decide(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> u32 {
         if la.count() == 1 {
             return 0;
         }
-        let s = super::sample_world(&mut UniformDeterminizer, view, board, &mut self.rng);
+        let s = FromView.sample(view, board, &mut self.rng);
         let actions = candidates(&s, la);
-        let me = view.seat();
+        let me = view.seat;
         let search = |bot: &mut Self, depth| {
             let (lo, hi) = (f64::NEG_INFINITY, f64::INFINITY);
             bot.best(&s, board, me, &actions, depth, lo, hi).1

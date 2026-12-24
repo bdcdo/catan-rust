@@ -1,7 +1,7 @@
 //! Walking the engine the way a search needs to: chance outcomes enumerated
 //! instead of sampled, and the ply convention of `docs/M3-adapter.md` §9.
 //!
-//! These operate on a determinized world (see [`crate::view`]), never on the
+//! These operate on a determinized world (see [`crate::search::Determinizer`]), never on the
 //! real state. `observer` is the seat whose belief the probabilities express.
 
 use catan_core::action::*;

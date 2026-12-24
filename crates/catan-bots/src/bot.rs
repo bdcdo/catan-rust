@@ -6,10 +6,10 @@ use std::time::Duration;
 use catan_core::action::*;
 use catan_core::policy::Policy;
 use catan_core::{Board, GameState, LegalActions};
+use catan_obs::ObserverView;
 
 use crate::eval::{HeuristicEvaluator, ValueWeights};
 use crate::search::{ExpectiAlphaBetaBot, Search, SoIsmctsBot, TurnSearchBot, ValueFunctionBot};
-use crate::view::PlayerView;
 
 /// Adapts a [`Search`] to the engine's `Policy`, which hands out the whole state.
 /// This is where the state is narrowed to a view.
@@ -18,7 +18,7 @@ pub struct Seated<B>(pub B);
 
 impl<B: Search> Policy for Seated<B> {
     fn choose(&mut self, s: &GameState, board: &Board, la: &LegalActions, _n: u32) -> u32 {
-        self.0.decide(&PlayerView::new(s, s.current), board, la)
+        self.0.decide(&ObserverView::of(s, s.current), board, la)
     }
 }
 
@@ -28,7 +28,7 @@ impl<B: Search> Policy for Seated<B> {
 pub struct FirstBot;
 
 impl Search for FirstBot {
-    fn decide(&mut self, _view: &PlayerView<'_>, _board: &Board, _la: &LegalActions) -> u32 {
+    fn decide(&mut self, _view: &ObserverView, _board: &Board, _la: &LegalActions) -> u32 {
         0
     }
 }
@@ -48,7 +48,7 @@ impl RandomBot {
 }
 
 impl Search for RandomBot {
-    fn decide(&mut self, _view: &PlayerView<'_>, _board: &Board, la: &LegalActions) -> u32 {
+    fn decide(&mut self, _view: &ObserverView, _board: &Board, la: &LegalActions) -> u32 {
         catan_core::rng::below(&mut self.rng, la.count())
     }
 }
@@ -92,7 +92,7 @@ impl WeightedRandomBot {
 }
 
 impl Search for WeightedRandomBot {
-    fn decide(&mut self, _view: &PlayerView<'_>, _board: &Board, la: &LegalActions) -> u32 {
+    fn decide(&mut self, _view: &ObserverView, _board: &Board, la: &LegalActions) -> u32 {
         let n = la.count();
         let weight = |k| self.weights.0[la.select(k).kind() as usize];
         let total: u32 = (0..n).map(weight).sum();
@@ -183,7 +183,7 @@ impl AnyBot {
 }
 
 impl Search for AnyBot {
-    fn decide(&mut self, view: &PlayerView<'_>, board: &Board, la: &LegalActions) -> u32 {
+    fn decide(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> u32 {
         match self {
             AnyBot::First(b) => b.decide(view, board, la),
             AnyBot::Random(b) => b.decide(view, board, la),
