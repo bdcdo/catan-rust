@@ -64,8 +64,7 @@ records `false`, and its `hardware` block says what it was.
 1. Record a model on `classic` and keep its weights. `configs/t1_catan.json`
    trains one from scratch. Record `0001` cannot serve: it played `shifted`.
 2. Copy that record's config and set `"ports": "shifted"`, `init` and `baseline`
-   both to those weights, and `parent` to its id. In `stages`, drop `imitation`
-   and give `ppo` the whole share.
+   both to those weights, and `parent` to its id. Drop the `imitation` stage, as
+   above.
 3. An `accepted` record means training on `shifted` beat the `classic` model
-   playing there unchanged. It is the first baseline on `shifted`; its weights
-   are the next `init` and `baseline`.
+   playing there unchanged, and is the first baseline on `shifted`.

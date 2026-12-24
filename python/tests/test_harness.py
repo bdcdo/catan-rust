@@ -2,6 +2,8 @@ import json
 
 import numpy as np
 import pytest
+import torch
+from torch.nn.utils import parameters_to_vector
 
 from catan_train import features as F
 from catan_train import topology as topo
@@ -224,10 +226,6 @@ def _from_weights(init, **change):
     return config | start | {"eval": {"num_envs": 2, "max_blocks": 1}} | change
 
 
-def _weights(model):
-    return np.concatenate([p.detach().numpy().ravel() for p in model.parameters()])
-
-
 def test_a_run_without_stages_exports_the_weights_it_started_from(tmp_path):
     init = _saved_model(tmp_path / "init.ctnn")
     record = run.run_experiment(_from_weights(init), tmp_path / "runs", device="cpu")
@@ -244,14 +242,15 @@ def test_ppo_starts_from_the_init_weights(tmp_path, monkeypatch, given):
     seen = {}
 
     def spy(model, env, cfg, anchor, budget, seed):
-        seen.update(model=_weights(model), anchor=_weights(anchor))
+        seen["model"] = parameters_to_vector(model.parameters())
+        seen["anchor"] = parameters_to_vector(anchor.parameters())
         return {}
 
     monkeypatch.setattr(run, "train_ppo", spy)
     ppo = {"share": 1.0, "num_envs": 2} | ({"anchor": other} if given else {})
     run.run_experiment(_from_weights(init, stages={"ppo": ppo}), tmp_path / "runs", device="cpu")
-    np.testing.assert_array_equal(seen["model"], _weights(load_ctnn(init)))
-    np.testing.assert_array_equal(seen["anchor"], _weights(load_ctnn(other if given else init)))
+    for name, path in (("model", init), ("anchor", other if given else init)):
+        assert torch.equal(seen[name], parameters_to_vector(load_ctnn(path).parameters()))
 
 
 @pytest.mark.parametrize(

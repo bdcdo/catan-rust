@@ -199,7 +199,6 @@ def train(
     """
     make_env, seed, stages = env_factory(config), config["seed"], config["stages"]
     metrics = {}
-    pretrained = bool(config.get("init"))
     clock = Budget(total_seconds)
 
     # A stage that overruns eats into the next ones, not into the total.
@@ -226,10 +225,10 @@ def train(
         m = train_imitation(model, dataset, _pick(ImitationConfig, d), budget, seed)
         metrics["imitation"] = m | {"records": len(dataset), "seconds": budget.elapsed()}
         del dataset  # the later stages never read it
-        pretrained = pretrained or m["steps"] > 0
 
     if d := stages.get("ppo"):
-        if anchor is None and pretrained:
+        trained = metrics.get("imitation", {}).get("steps")
+        if anchor is None and (trained or config.get("init")):
             anchor = model
         budget = stage_budget(d)
         env = make_env(d.get("num_envs", 16))
