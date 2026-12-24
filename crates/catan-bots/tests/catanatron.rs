@@ -14,9 +14,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use catan_bots::ValueWeights;
 use catan_bots::chance::{candidates, is_continuation};
 use catan_bots::eval::{Features, extract, score};
+use catan_bots::search::ExpectiAlphaBetaBot;
+use catan_bots::{Search, ValueWeights};
 use catan_core::action::*;
 use catan_core::board::{GENERIC_PORT, N_PORT_KINDS, STANDARD_PORT_KINDS};
 use catan_core::cards::*;
@@ -761,6 +762,24 @@ fn compare(i: usize, line: &Value, tally: &mut Tally) {
             best = (v, k);
         }
     }
+    // The bot that ships, which sees only what the seat sees and has its own
+    // chance model, against the same answer.
+    let la = rules::generate(&s);
+    if la.count() > 1 {
+        let view = ObserverView::of(&s, s.current);
+        let k = ExpectiAlphaBetaBot::new(i as u64).decide(&view, &board, &la);
+        tally.check(
+            "bot: alpha-beta starts the same play",
+            la.select(k) == actions[best.1][0],
+            || {
+                format!(
+                    "position {i}: {:?}, not {:?}",
+                    la.select(k),
+                    actions[best.1]
+                )
+            },
+        );
+    }
     let search = &line["search"];
     let theirs = search["best"].as_f64().unwrap();
     tally.check("search: best value", close(best.0, theirs), || {
@@ -810,13 +829,22 @@ fn catanatron_sees_the_same_game() {
     let differed: Vec<_> = tally
         .checks
         .iter()
-        // Two things measured and not required: where Catanatron departs from
-        // the rules, and its own alpha-beta, whose pruning inside chance
-        // nodes can change the answer.
-        .filter(|(name, (_, bad))| *bad > 0 && !name.starts_with("theirs: "))
+        // Measured and not required: where Catanatron departs from the rules,
+        // its own alpha-beta, whose pruning inside chance nodes can change the
+        // answer, and our bot, which knows less than the reference does.
+        .filter(|(name, (_, bad))| {
+            *bad > 0 && !name.starts_with("theirs: ") && !name.starts_with("bot: ")
+        })
         .collect();
     assert!(
         differed.is_empty(),
         "disagreement with Catanatron: {differed:?}"
+    );
+    // Four in five at least: it agrees on more than that, and a search that
+    // maximised for the wrong seat would not come close.
+    let (total, bad) = tally.checks["bot: alpha-beta starts the same play"];
+    assert!(
+        bad * 5 < total,
+        "the alpha-beta bot differs on {bad} of {total}"
     );
 }

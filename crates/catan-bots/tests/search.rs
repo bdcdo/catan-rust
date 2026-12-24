@@ -10,7 +10,7 @@ use catan_bots::chance::{candidates, outcomes, resolve_discards};
 use catan_bots::search::{ExpectiAlphaBetaBot, SoIsmctsBot, ValueFunctionBot};
 use catan_bots::{Evaluator, HeuristicEvaluator, Search, ValueWeights};
 use catan_core::action::{K_BUY_DEV, K_ROLL, K_STEAL_FROM};
-use catan_core::{GameState, Phase, rules};
+use catan_core::{Action, Board, GameState, Phase, rules};
 use catan_obs::ObserverView;
 
 /// Equal in everything but the generator, which has no accessor.
@@ -72,6 +72,20 @@ fn enumerated_outcomes_cover_what_the_engine_does() {
         checked.iter().all(|&n| n > 20),
         "too few cases: {checked:?}"
     );
+}
+
+/// The thief's own cards are not among those it can take.
+#[test]
+fn a_steal_between_rivals_draws_only_from_the_others() {
+    let board = Board::shuffled(1);
+    let mut s = GameState::new(1, &board);
+    (s.current, s.phase) = (1, Phase::Steal);
+    s.players[1].hand = [0, 0, 0, 0, 2];
+    s.players[2].hand = [0, 0, 0, 1, 0];
+    s.bank = [19, 19, 19, 18, 17];
+    let all = outcomes(&s, &board, Action::new(K_STEAL_FROM, 2), 0);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].1.players[1].hand, [0, 0, 0, 1, 2]);
 }
 
 #[test]

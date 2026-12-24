@@ -143,8 +143,8 @@ fn buy_outcomes(s: &GameState, observer: u8) -> Vec<(f64, GameState)> {
 }
 
 /// The card taken. From the observer's own hand the odds are that hand; from a
-/// rival's they are the mix of everything the rivals hold, which is all the
-/// observer can know.
+/// rival's they are the mix of everything held by the rivals other than the
+/// thief, which is all the observer can know.
 fn steal_outcomes(s: &GameState, victim: usize, observer: u8) -> Vec<(f64, GameState)> {
     let thief = s.current as usize;
     let mut pool = [0u32; N_RESOURCES];
@@ -152,7 +152,7 @@ fn steal_outcomes(s: &GameState, victim: usize, observer: u8) -> Vec<(f64, GameS
         let counts = if victim == observer as usize {
             p == victim
         } else {
-            p != observer as usize
+            p != observer as usize && p != thief
         };
         if counts {
             for (slot, &n) in pool.iter_mut().zip(&s.players[p].hand) {
@@ -172,7 +172,12 @@ fn steal_outcomes(s: &GameState, victim: usize, observer: u8) -> Vec<(f64, GameS
             // This world dealt that card to another rival; swap it over so the
             // victim can lose it and every hand keeps its size.
             let holder = (0..N_PLAYERS)
-                .find(|&p| p != victim && p != observer as usize && next.players[p].hand[r] > 0)
+                .find(|&p| {
+                    p != victim
+                        && p != thief
+                        && p != observer as usize
+                        && next.players[p].hand[r] > 0
+                })
                 .expect("a card in the pool is in some rival's hand");
             let other = (0..N_RESOURCES)
                 .find(|&j| next.players[victim].hand[j] > 0)

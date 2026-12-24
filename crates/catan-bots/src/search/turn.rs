@@ -119,7 +119,11 @@ impl<E: Evaluator> Lookahead<'_, E> {
             .into_iter()
             .map(|a| self.action(s, a, depth))
             .fold(f64::NEG_INFINITY, f64::max);
-        self.seen.insert(key, (depth, v));
+        // With the budget spent, part of the subtree may have been judged as
+        // leaves, and the next root action has a budget of its own.
+        if self.nodes < self.config.node_budget {
+            self.seen.insert(key, (depth, v));
+        }
         v
     }
 

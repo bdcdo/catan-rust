@@ -7,7 +7,7 @@
 use catan_core::action::*;
 use catan_core::cards::*;
 use catan_core::topology::*;
-use catan_core::{Action, Board, LegalActions};
+use catan_core::{Action, Board, LegalActions, Phase};
 use catan_obs::{ObserverView, relative_seat};
 
 use super::features::bits;
@@ -106,9 +106,16 @@ fn logit(view: &ObserverView, board: &Board, a: Action) -> f32 {
             1.0 + f32::from(victim.public_vps) * 0.3 + f32::from(victim.hand_size) * 0.05
         }
         K_CHOOSE_RESOURCE => {
+            // Monopoly takes every copy the rivals hold, not one card.
+            let gain = if view.phase == Phase::Monopoly {
+                view.opponent_cards()[arg]
+            } else {
+                1
+            };
             let mut after = hand;
-            after[arg] += 1;
-            1.0 + f32::from(shortfall(hand)) - f32::from(shortfall(after))
+            after[arg] += gain;
+            let filled = f32::from(shortfall(hand)) - f32::from(shortfall(after));
+            1.0 + filled + f32::from(gain) * 0.2
         }
         K_DISCARD => f32::from(hand[arg]),
         _ => 0.0,
