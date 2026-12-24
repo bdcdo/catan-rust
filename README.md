@@ -260,12 +260,12 @@ The target is that a red `bench` on `main` means the code changed speed, not tha
 it landed on a different runner. It is done when all of this holds:
 
 - [x] No figure is compared across runs, and nothing is carried between them.
-- [x] The same code, run repeatedly, raises no alert: 8 runs on 4 CPU models,
-      largest ratio 1.09x.
+- [x] The same code, run repeatedly, raises no alert: 12 runs on 6 CPU
+      models, largest ratio 1.09x.
 - [x] Real changes to `catan-core` that did not slow it raise none: the merges of
       #34, #36, #38, #47 and #48, replayed in 7 runs, largest ratio 1.18x.
 - [x] A deliberate slowdown is flagged: refreshing the score after every action
-      in `apply`, flagged in 2 of 2 runs, up to 1.79x.
+      in `apply`, flagged in 3 of 3 runs, up to 1.79x.
 - [x] A run that compares nothing fails, and a benchmark that only one side has
       is listed.
 - [x] Every push to `main` is measured: only pull request runs cancel each other.
