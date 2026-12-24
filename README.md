@@ -128,6 +128,8 @@ Recorded here so nobody adds them later without redesigning `LegalActions`:
 - **A scalar `step()` across the PyO3 boundary.** A Python↔Rust traversal costs
   hundreds of ns; at ~0.08 µs per action that destroys the entire gain. The
   boundary is thick or it is pointless.
+- **Training networks in Rust.** Training is Python's job; `catan-nn` only runs
+  exported weights.
 
 ## Milestones
 
@@ -150,6 +152,8 @@ games/s, the representation is wrong and no additional feature fixes it.
 crates/catan-core   the engine: tables, state, rules, generation, playout
 crates/catan-cli    driver binary: playout, dump, size  (perf and flamegraph need a real binary)
 crates/catan-obs    what one seat can know: view, card counting, determinization, GNN features
+crates/catan-nn     pure-Rust inference for `.ctnn` checkpoints (FORMAT.md is the contract)
+crates/catan-py     the Python extension: batched VecEnv and parallel playouts
 crates/catan-arena  4-player evaluation: paired boards, SPRT, ratings, Open Seat Protocol
 docs/               design decisions that outlive the code that implements them
 ```
@@ -162,6 +166,45 @@ The engine's `Policy` trait still receives the `GameState` (issue #20).
 
 How strength is measured is [docs/BENCHMARK.md](docs/BENCHMARK.md); what comes
 next is [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Python
+
+```sh
+pip install maturin numpy
+maturin develop --release --manifest-path crates/catan-py/Cargo.toml   # inside a venv
+```
+
+```python
+import numpy as np, catan_py
+
+# 1024 games, one seat each driven from here; the rest advance inside Rust.
+env = catan_py.VecEnv(1024, seed=0, opponents=["heuristic", "random", "league/v3.ctnn"])
+obs, info = env.reset()
+while training:
+    actions = policy(obs["flat"], obs["action_mask"])   # int64, one per env
+    obs, reward, done, info = env.step(actions)         # same arrays, refilled
+
+catan_py.simulate_batch(["a.ctnn", "b.ctnn", "heuristic", "random"], 10_000, seed=1)
+```
+
+The boundary is crossed once per batch of decisions, with the GIL released
+inside. `catan_py.pyi` documents every array. Games finish and restart on their
+own, on a freshly shuffled board with the lineup dealt to new seats. For
+training, `board="random_tokens"` also shuffles the number tokens.
+
+`crates/catan-py/bench.py`, on a shared 4-vCPU AMD EPYC VM:
+
+| what | measured |
+|---|---:|
+| 10 000 random games, 1 / 4 threads | 0.7–0.9 s / 0.24–0.26 s |
+| 10 000 heuristic games, 1 / 4 threads | 0.55–0.8 s / 0.19–0.21 s |
+| `VecEnv` agent decisions/s, random opponents | 270k–420k |
+| `VecEnv` agent decisions/s, heuristic opponents | 230k–260k |
+| `VecEnv` agent decisions/s, MLP 256x2 opponents | 18k–19k |
+| `VecEnv` agent decisions/s, GNN 64x6 opponents | 850–970 |
+
+Checkpoint opponents are bounded by the CPU forward pass, so a league of GNNs is
+some 300x slower than a league of rules. 8 cores were not available to measure.
 
 ## Running
 
