@@ -188,10 +188,19 @@ obey the information set above (#20) and are evaluated under an inference track.
 Entries in the same pair of tracks are ranked by Elo from wins against the
 reference opponent over 2,500 boards (10,000 games), all on the same seed.
 
-**The reference opponent is not frozen yet.** It is to come from the ladder of
-#26, whose rungs the arena now seats and measures
-([M4-bots.md](M4-bots.md#ladder)). Until one is chosen, results against
-`weighted` are provisional.
+**The reference opponent is `alphabeta:depth=2`** (#26), the `catan-bots`
+alpha-beta over Catanatron's value function, in the other three seats:
+
+```sh
+catan-arena duel --candidate ENTRY --baseline alphabeta:depth=2 --boards 2500 --seed N
+```
+
+Its games are pinned by `crates/catan-arena/tests/reference.rs`. A change to the
+bot, the rules or the boards that moves them makes a different reference, and
+results from before it do not compare with results after.
+
+For scale, against three of it `turn` wins 53.3% and `mcts` 52.8% with their
+default budgets ([M4-bots.md](M4-bots.md#ladder)); 25% is even.
 
 ## Reporting a result
 
