@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from math import prod
 from pathlib import Path
 
 import numpy as np
@@ -7,7 +8,9 @@ import torch
 
 pytest.importorskip("mlx.core", reason="the mlx extra is not installed")
 
+from catan_train import actions as A
 from catan_train import ctnn
+from catan_train import features as F
 from catan_train.mlx_eval import MlxEvaluator
 from catan_train.model import BoardGNN, ModelConfig
 
@@ -32,17 +35,16 @@ def test_matches_torch_on_batches_of_changing_size(tmp_path):
     model = BoardGNN(ModelConfig(width=32, layers=3)).eval()
     ctnn.export_ctnn(model, tmp_path / "m.ctnn")
     evaluate = MlxEvaluator(tmp_path / "m.ctnn")
-    c = model.config
-    shapes = ((19, c.f_hex), (54, c.f_vertex), (72, c.f_edge), (c.f_global,))
+    shapes = [F.CATAN_OBS.shapes()[kind] for kind in F.OBS_KEYS[:4]]
     for batch in (5, 1, 17, 5):
         # Mostly zeros, like a real observation.
         flat = torch.rand(batch, evaluate.flat_dim)
         flat = torch.where(flat < 0.2, flat * 5, 0.0)
-        parts = flat.split([int(np.prod(s)) for s in shapes], 1)
+        parts = flat.split([prod(s) for s in shapes], 1)
         with torch.no_grad():
             want = model(
                 *(p.reshape(batch, *s) for p, s in zip(parts, shapes)),
-                torch.ones(batch, 296, dtype=torch.bool),
+                torch.ones(batch, A.ACTION_SPACE, dtype=torch.bool),
             )
         got = evaluate(flat.numpy())
         for a, b in zip(got, (want.logits, want.value_logits, want.aux)):

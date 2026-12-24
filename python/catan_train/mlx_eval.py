@@ -9,13 +9,14 @@ Needs the ``mlx`` extra: ``pip install -e './python[mlx]'``.
 
 from __future__ import annotations
 
+from math import prod
 from pathlib import Path
 
 import mlx.core as mx
 import numpy as np
 
 from . import ctnn
-from . import topology as topo
+from . import features as F
 
 # MLX keeps freed buffers to reuse, per size. With a batch size that varies, the
 # default limit let 5 GB pile up on an 8 GB Mac.
@@ -38,13 +39,11 @@ class MlxEvaluator:
     def __init__(self, path: str | Path):
         model = ctnn.load_ctnn(path)  # every check the format asks for
         self.config = c = model.config
-        self._sizes = (
-            topo.N_HEXES * c.f_hex,
-            topo.N_VERTICES * c.f_vertex,
-            topo.N_EDGES * c.f_edge,
-            c.f_global,
-        )
-        self.flat_dim = sum(self._sizes)
+        shapes = F.ObsSpec(c.obs_schema, c.f_hex, c.f_vertex, c.f_edge, c.f_global).shapes()
+        self._shapes = [shapes[kind] for kind in F.OBS_KEYS[:4]]
+        sizes = [prod(shape) for shape in self._shapes]
+        self.flat_dim = sum(sizes)
+        self._splits = np.cumsum(sizes)[:-1].tolist()
         self._w = {name: mx.array(t.numpy()) for name, t in model.state_dict().items()}
         self._vh, self._ve, self._ev, self._hv = (
             mx.array(getattr(model, name).numpy()) for name in ("vh", "ve", "ev", "hv")
@@ -62,6 +61,9 @@ class MlxEvaluator:
 
     def _linear(self, name: str, x: mx.array) -> mx.array:
         return x @ self._w[f"{name}.weight"].T + self._w[f"{name}.bias"]
+
+    def _head(self, name: str, g: mx.array) -> mx.array:
+        return self._linear(f"{name}_out", mx.maximum(self._linear(f"{name}_hidden", g), 0))
 
     def _norm(self, name: str, x: mx.array) -> mx.array:
         return mx.fast.layer_norm(x, self._w[f"{name}.weight"], self._w[f"{name}.bias"], 1e-5)
@@ -85,19 +87,13 @@ class MlxEvaluator:
         return self._norm(f"{block}.{kind}_norm", own + mx.maximum(y, 0))
 
     def _forward(self, flat: mx.array) -> tuple[mx.array, mx.array, mx.array]:
-        c, batch = self.config, flat.shape[0]
-        ends = np.cumsum(self._sizes).tolist()
-        hex_, vertex, edge, global_ = mx.split(flat, ends[:-1], axis=1)
+        parts = mx.split(flat, self._splits, axis=1)
+        h, v, e, g = (
+            mx.maximum(self._linear(f"embed_{kind}", x.reshape(flat.shape[0], *shape)), 0)
+            for kind, x, shape in zip(F.OBS_KEYS[:4], parts, self._shapes, strict=True)
+        )
 
-        def embed(name, x):
-            return mx.maximum(self._linear(name, x), 0)
-
-        h = embed("embed_hex", hex_.reshape(batch, topo.N_HEXES, c.f_hex))
-        v = embed("embed_vertex", vertex.reshape(batch, topo.N_VERTICES, c.f_vertex))
-        e = embed("embed_edge", edge.reshape(batch, topo.N_EDGES, c.f_edge))
-        g = embed("embed_global", global_)
-
-        for i in range(c.layers):
+        for i in range(self.config.layers):
             block = f"blocks.{i}"
             new_v = self._update(block, "vertex", v, [self._vh @ h, self._ve @ e], g)
             new_e = self._update(block, "edge", e, [self._ev @ v], g)
@@ -116,6 +112,4 @@ class MlxEvaluator:
             ),
             -1,
         )
-        value = self._linear("value_out", mx.maximum(self._linear("value_hidden", g), 0))
-        aux = self._linear("aux_out", mx.maximum(self._linear("aux_hidden", g), 0))
-        return policy, value, aux
+        return policy, self._head("value", g), self._head("aux", g)
