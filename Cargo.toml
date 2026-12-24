@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/catan-core",
     "crates/catan-cli",
+    "crates/catan-arena",
     "crates/catan-bots",
     "crates/catan-nn",
     "crates/catan-obs",
@@ -16,6 +17,7 @@ rust-version = "1.94"
 license = "MIT"
 
 [workspace.dependencies]
+catan-bots = { path = "crates/catan-bots" }
 catan-core = { path = "crates/catan-core" }
 catan-nn = { path = "crates/catan-nn" }
 catan-obs = { path = "crates/catan-obs" }

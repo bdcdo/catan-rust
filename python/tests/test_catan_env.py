@@ -8,10 +8,12 @@ catan_py = pytest.importorskip("catan_py")
 
 from catan_train import actions as A
 from catan_train import data as D
+from catan_train import features as F
 from catan_train import ppo
 from catan_train import topology as topo
 from catan_train.catan_env import CatanEnv
 from catan_train.ctnn import export_ctnn
+from catan_train.exiter import ExItConfig, NativeSearch, torch_evaluator, train_exit
 from catan_train.imitation import ImitationConfig, imitation_step
 from catan_train.model import BoardGNN, ModelConfig
 from catan_train.policy import BuildFirstPolicy, RandomPolicy
@@ -93,3 +95,48 @@ def test_the_engine_puts_ports_where_the_mock_does(ports):
     corners = {v for e in topo.PORT_EDGES[ports] for v in topo.EDGE_ENDS[e]}
     # Vertex features 9..15 are the port kind.
     assert set(np.flatnonzero(obs.vertex[0, :, 9:15].any(-1))) == corners
+
+
+def small_net():
+    return BoardGNN(ModelConfig.for_spec(F.CATAN_OBS, width=8, layers=1))
+
+
+@pytest.mark.parametrize("backend", ["heuristic", "torch", "cpu", "mlx"])
+def test_native_search_spreads_its_simulations_over_legal_actions(backend):
+    if backend == "mlx":
+        pytest.importorskip("mlx.core")
+    env = CatanEnv(3)
+    model = None if backend == "heuristic" else small_net()
+    search = NativeSearch(model, 8, None if model is None else backend)
+    obs, _ = env.observe()
+    visits = search.visits(env, [0, 2], np.random.default_rng(0))
+    assert visits.shape == (2, A.ACTION_SPACE)
+    assert (visits.sum(-1) == 8).all()
+    assert not visits[~obs.mask[[0, 2]]].any()
+
+
+def test_torch_evaluator_answers_like_the_rust_one(tmp_path):
+    model = small_net()
+    export_ctnn(model, tmp_path / "m.ctnn")
+    env = CatanEnv(3)
+    flat = np.array(env._obs["flat"])
+    ours = torch_evaluator(model)(flat)
+    theirs = catan_py.Network(tmp_path / "m.ctnn").forward(flat)
+    for a, b in zip(ours, theirs[:2], strict=True):
+        np.testing.assert_allclose(a, b, atol=1e-5)
+
+
+def test_search_takes_no_temperature(tmp_path):
+    export_ctnn(small_net(), tmp_path / "m.ctnn")
+    env = CatanEnv(1)
+    with pytest.raises(ValueError, match="temperature"):
+        env.search([0], simulations=2, evaluator=(str(tmp_path / "m.ctnn"), 0.5))
+
+
+def test_expert_iteration_runs_on_the_engine():
+    model = small_net()
+    before = [p.detach().clone() for p in model.parameters()]
+    cfg = ExItConfig(iterations=1, games_per_iter=2, train_steps=2, batch_size=16)
+    metrics = train_exit(model, CatanEnv(2), cfg, NativeSearch(model, 4))
+    assert metrics["iterations"] == 1 and np.isfinite(metrics["loss"])
+    assert any(not torch.equal(a, b) for a, b in zip(before, model.parameters(), strict=True))

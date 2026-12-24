@@ -4,7 +4,9 @@ description = "Batched Catan environment and parallel playouts for Python"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# The extension links catan-bots, which compiles in files ported from
+# Catanatron (see the root README).
+license = "MIT AND GPL-3.0-or-later"
 
 [lib]
 name = "catan_py"
@@ -13,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 bench = false
 
 [dependencies]
+catan-bots.workspace = true
 catan-core.workspace = true
 catan-nn.workspace = true
 catan-obs.workspace = true

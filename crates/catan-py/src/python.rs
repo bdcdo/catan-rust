@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use catan_bots::search::MctsConfig;
 use catan_core::action::ACTION_SPACE;
 use catan_core::sim::MAX_ACTIONS;
 use catan_core::topology::{N_EDGES, N_HEXES, N_INTERSECTIONS};
@@ -23,10 +24,19 @@ use crate::table::{
     BoardMode, EDGE_LEN, FLAT_DIM, HEX_LEN, Lineup, Seat, Settings, VERTEX_LEN, check_network,
     encoder_header,
 };
-use crate::venv::{Config, VecEnv, build_pool};
+use crate::venv::{Config, Judge, VecEnv, build_pool};
 
 fn value_err(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
+}
+
+/// A search fails with the evaluator's exception, or with the engine's reason.
+struct SearchError(PyErr);
+
+impl From<String> for SearchError {
+    fn from(reason: String) -> SearchError {
+        SearchError(value_err(reason))
+    }
 }
 
 /// A loaded `.ctnn` checkpoint, shared by every seat that plays it.
@@ -227,6 +237,62 @@ fn zeros2<T: Element>(py: Python<'_>, rows: usize, cols: usize) -> Py<PyArray2<T
 
 fn zeros1<T: Element>(py: Python<'_>, n: usize) -> Py<PyArray1<T>> {
     PyArray1::zeros(py, n, false).unbind()
+}
+
+/// What `VecEnv.search` was given to judge positions with.
+enum Evaluator {
+    /// Runs in Rust, on the search's own threads.
+    Here(Judge),
+    /// A Python callable, asked in batches.
+    Call(Py<PyAny>),
+}
+
+/// `"heuristic"`, a callable, a `Network` or a `.ctnn` path.
+fn parse_evaluator(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Evaluator> {
+    let Some(spec) = spec else {
+        return Ok(Evaluator::Here(Judge::Heuristic));
+    };
+    if spec.is_callable() {
+        return Ok(Evaluator::Call(spec.clone().unbind()));
+    }
+    // A seat takes `(checkpoint, temperature)`; the search has no use for one.
+    if spec.extract::<(Bound<'_, PyAny>, f32)>().is_ok() {
+        return Err(value_err("an evaluator takes no temperature"));
+    }
+    match parse_seat(spec, &mut Loaded::new())? {
+        Seat::Heuristic => Ok(Evaluator::Here(Judge::Heuristic)),
+        Seat::Net { net, .. } => Ok(Evaluator::Here(Judge::Net(net))),
+        _ => Err(value_err(
+            "evaluator must be \"heuristic\", a callable, a Network or a .ctnn path",
+        )),
+    }
+}
+
+/// PUCT's constant for a network's priors, unless the caller says otherwise;
+/// the heuristic's is `MctsConfig`'s.
+const NETWORK_C_PUCT: f32 = 1.5;
+
+/// `evaluator(flat) -> (policy, value, ...)`, as rows of plain floats.
+fn call_evaluator(evaluator: &Py<PyAny>, flat: Vec<f32>) -> PyResult<(Vec<f32>, Vec<f32>)> {
+    Python::attach(|py| {
+        let rows = flat.len() / FLAT_DIM;
+        let flat = PyArray1::from_vec(py, flat).reshape([rows, FLAT_DIM])?;
+        let outputs = evaluator.bind(py).call1((flat,))?;
+        let head = |i: usize, name: &str, width: usize| -> PyResult<Vec<f32>> {
+            let wrong = || {
+                value_err(format!(
+                    "the evaluator's {name} must be a [{rows}, {width}] float32 array"
+                ))
+            };
+            let array: PyReadonlyArray2<f32> =
+                outputs.get_item(i)?.extract().map_err(|_| wrong())?;
+            if array.shape() != [rows, width] {
+                return Err(wrong());
+            }
+            Ok(array.as_array().iter().copied().collect())
+        };
+        Ok((head(0, "policy", ACTION_SPACE)?, head(1, "value", 4)?))
+    })
 }
 
 /// The arrays every `reset` and `step` fills in place.
@@ -479,6 +545,52 @@ impl PyVecEnv {
             self.buffers.done.bind(py).clone(),
             self.info(py)?,
         ))
+    }
+
+    /// IS-MCTS on the pending decision of each env in `rows` (all by default):
+    /// `[len(rows), 296]` visit counts. The games do not move.
+    ///
+    /// The search sees what the acting seat sees, with its card counting, and
+    /// guesses the rest afresh in every simulation.
+    #[pyo3(signature = (rows = None, *, simulations = 600, c_puct = None, evaluator = None, seed = 0))]
+    fn search<'py>(
+        &self,
+        py: Python<'py>,
+        rows: Option<Vec<usize>>,
+        simulations: u32,
+        c_puct: Option<f32>,
+        evaluator: Option<Bound<'py, PyAny>>,
+        seed: u64,
+    ) -> PyResult<Bound<'py, PyArray2<f32>>> {
+        if simulations == 0 {
+            return Err(value_err("simulations must be at least 1"));
+        }
+        if c_puct.is_some_and(|c| !c.is_finite() || c < 0.0) {
+            return Err(value_err("c_puct must be finite and >= 0"));
+        }
+        let rows = rows.unwrap_or_else(|| (0..self.env.num_envs()).collect());
+        let evaluator = parse_evaluator(evaluator.as_ref())?;
+        let mut config = MctsConfig {
+            iterations: simulations,
+            ..MctsConfig::default()
+        };
+        config.c_puct = c_puct.unwrap_or(match evaluator {
+            Evaluator::Here(Judge::Heuristic) => config.c_puct,
+            _ => NETWORK_C_PUCT,
+        });
+        let env = &self.env;
+        let visits = match evaluator {
+            Evaluator::Here(judge) => py
+                .detach(|| env.search(&rows, config, seed, judge))
+                .map_err(value_err)?,
+            Evaluator::Call(call) => py.detach(|| {
+                env.search_batched(&rows, config, seed, |flat| {
+                    call_evaluator(&call, flat).map_err(SearchError)
+                })
+                .map_err(|e| e.0)
+            })?,
+        };
+        PyArray1::from_vec(py, visits).reshape([rows.len(), ACTION_SPACE])
     }
 
     /// Swap opponents, for a league. Each env picks the new lineup up when it

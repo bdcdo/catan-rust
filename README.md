@@ -156,6 +156,7 @@ crates/catan-obs    what one seat can know: view, card counting, determinization
 crates/catan-bots   evaluator, search and the baseline ladder (docs/M4-bots.md)
 crates/catan-nn     pure-Rust inference for `.ctnn` checkpoints (FORMAT.md is the contract)
 crates/catan-py     the Python extension: batched VecEnv and parallel playouts
+crates/catan-arena  4-player evaluation: paired boards, SPRT, ratings, Open Seat Protocol
 docs/               design decisions that outlive the code that implements them
 ```
 
@@ -164,6 +165,9 @@ holds every seat's cards. `rules::apply_observed` produces the event log,
 `BeliefTracker` counts cards from it, `ObserverView` is what a seat can see,
 `determinize` samples a full state for search and `encode` fills the tensors.
 The engine's `Policy` trait still receives the `GameState` (issue #20).
+
+How strength is measured is [docs/BENCHMARK.md](docs/BENCHMARK.md); what comes
+next is [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Python
 
@@ -183,6 +187,9 @@ while training:
     obs, reward, done, info = env.step(actions)         # same arrays, refilled
 
 catan_py.simulate_batch(["a.ctnn", "b.ctnn", "heuristic", "random"], 10_000, seed=1)
+
+# IS-MCTS for the seat to act in each game: visit counts over the 296 actions.
+visits = env.search(simulations=600, evaluator="heuristic")   # or "net.ctnn", or a callable
 ```
 
 The boundary is crossed once per batch of decisions, with the GIL released
@@ -248,4 +255,6 @@ header:
 - `crates/catan-bots/tests/catanatron/dump.py`
 
 `catan-bots` compiles in the two under `src/`, so redistributing anything that
-links that crate has to follow the GPL. No other crate here depends on it.
+links that crate has to follow the GPL. `catan-py` links it, for
+`VecEnv.search`: a built extension that is passed on to others is under
+GPL-3.0-or-later. No other crate here depends on it.

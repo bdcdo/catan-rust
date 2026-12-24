@@ -79,10 +79,26 @@ def test_a_bad_stage_fails_before_training(stage):
         run.validate_config(config)
 
 
-def test_exit_needs_an_env_that_can_be_cloned():
-    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | {"env": "catan"}
-    with pytest.raises(ValueError, match="clone_game"):
+@pytest.mark.parametrize(
+    "stages, match",
+    [
+        ({"imitation": {"share": 0.5, "teacher": "search"}}, "no native search"),
+        ({"exit": {"share": 0.5, "evaluator": "cpu"}}, "no native search"),
+        ({"exit": {"share": 0.5, "evaluator": "gpu"}}, "unknown evaluator"),
+        ({"imitation": {"share": 0.5, "teacher": "mcts"}}, "unknown teacher"),
+        ({"imitation": {"share": 0.5, "teacher_simulations": 0}}, "teacher_simulations"),
+        ({"exit": {"share": 0.5, "simulations": 1.5}}, "simulations"),
+    ],
+)
+def test_search_settings_are_checked_before_training(stages, match):
+    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | {"stages": stages}
+    with pytest.raises(ValueError, match=match):
         run.validate_config(config)
+
+
+def test_the_committed_configs_are_valid():
+    for path in (run.ROOT / "configs").glob("*.json"):
+        run.validate_config(json.loads(path.read_text()))
 
 
 @pytest.mark.parametrize(

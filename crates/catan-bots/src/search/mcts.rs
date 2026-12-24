@@ -6,14 +6,20 @@
 //! average over them. Selection is PUCT with availability counts in place of the
 //! parent's visits, and it is `max^n`: whoever moves at a node maximises their
 //! own component of the value vector.
+//!
+//! An evaluator that [counts cards](Evaluator::counts_cards) gets a counter per
+//! seat: the observer's is the determinizer's, and the rivals' start from the
+//! sampled world, never from their real ones, which hold their real cards.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use catan_core::event::apply_observed;
 use catan_core::{Action, Board, GameState, LegalActions, N_PLAYERS, Phase, rules};
-use catan_obs::ObserverView;
+use catan_obs::{BeliefTracker, ObserverView};
 
 use super::{Determinizer, FromView, Search};
-use crate::chance::{candidates, index_of, resolve_discards};
+use crate::chance::{candidates, index_of, resolve_discards_with};
 use crate::eval::Evaluator;
 
 /// "No node" in the arena's links.
@@ -73,6 +79,21 @@ impl Node {
     }
 }
 
+/// The card counters of one simulated line, one per seat.
+type Counts = [BeliefTracker; N_PLAYERS];
+
+/// Apply a simulated action, showing it to the counters if the line has them.
+fn play(s: &mut GameState, board: &Board, a: Action, counts: &mut Option<Counts>) {
+    match counts {
+        None => rules::apply(s, board, a),
+        Some(counts) => apply_observed(s, board, a, &mut |event| {
+            for tracker in counts.iter_mut() {
+                tracker.observe(&event);
+            }
+        }),
+    }
+}
+
 #[derive(Clone)]
 pub struct SoIsmctsBot<E, D = FromView> {
     pub config: MctsConfig,
@@ -81,6 +102,9 @@ pub struct SoIsmctsBot<E, D = FromView> {
     rng: u64,
     /// Kept between decisions only to reuse its allocation.
     arena: Vec<Node>,
+    /// The priors each node's evaluations have given, for an evaluator that
+    /// answers both heads at once.
+    judged: HashMap<u32, Vec<(Action, f32)>>,
 }
 
 impl<E: Evaluator> SoIsmctsBot<E> {
@@ -91,6 +115,7 @@ impl<E: Evaluator> SoIsmctsBot<E> {
             determinizer: FromView,
             rng: catan_core::rng::seed_state(seed),
             arena: Vec::new(),
+            judged: HashMap::new(),
         }
     }
 }
@@ -105,6 +130,7 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
             determinizer,
             rng: self.rng,
             arena: self.arena,
+            judged: self.judged,
         }
     }
 
@@ -117,6 +143,7 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
         board: &Board,
         la: &LegalActions,
         actions: &[Action],
+        counts: Option<&Counts>,
     ) -> Vec<u32> {
         let mut found = vec![NIL; actions.len()];
         let mut child = self.arena[parent as usize].first_child;
@@ -130,6 +157,14 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
         if found.contains(&NIL) {
             let priors = if actions.len() == 1 {
                 None
+            } else if let Some(counts) = counts {
+                let missing: Vec<Action> = actions
+                    .iter()
+                    .zip(&found)
+                    .filter(|&(_, &node)| node == NIL)
+                    .map(|(&a, _)| a)
+                    .collect();
+                Some(self.judged_priors(parent, s, board, la, &missing, counts))
             } else {
                 let view = ObserverView::of(s, s.current);
                 Some(self.evaluator.priors(&view, board, la))
@@ -147,6 +182,56 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
             }
         }
         found
+    }
+
+    /// Evaluate `s` for the seat to move and remember the priors under `node`.
+    fn judge(
+        &mut self,
+        node: u32,
+        s: &GameState,
+        board: &Board,
+        la: &LegalActions,
+        counts: &Counts,
+    ) -> [f32; N_PLAYERS] {
+        let view = ObserverView::of(s, s.current);
+        let counts = &counts[s.current as usize];
+        let e = self.evaluator.evaluate_counted(&view, counts, board, la);
+        let known = self.judged.entry(node).or_default();
+        for (k, p) in e.priors.into_iter().enumerate() {
+            let a = la.select(k as u32);
+            if !known.iter().any(|&(b, _)| b == a) {
+                known.push((a, p));
+            }
+        }
+        e.value
+    }
+
+    /// Priors in `la` order for the `missing` actions, which lack a node,
+    /// evaluating again only if this world offers one no earlier evaluation of
+    /// `parent` saw.
+    fn judged_priors(
+        &mut self,
+        parent: u32,
+        s: &GameState,
+        board: &Board,
+        la: &LegalActions,
+        missing: &[Action],
+        counts: &Counts,
+    ) -> Vec<f32> {
+        let covered = self
+            .judged
+            .get(&parent)
+            .is_some_and(|known| missing.iter().all(|&a| known.iter().any(|&(b, _)| b == a)));
+        if !covered {
+            self.judge(parent, s, board, la, counts);
+        }
+        let mut priors = vec![0.0; la.count() as usize];
+        for &a in missing {
+            let known = &self.judged[&parent];
+            let (_, p) = known.iter().find(|&&(b, _)| b == a).expect("just judged");
+            priors[index_of(la, a) as usize] = *p;
+        }
+        priors
     }
 
     /// The child PUCT picks. `fallback` stands in for unvisited children.
@@ -169,13 +254,20 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
         best.1
     }
 
-    fn iterate(&mut self, mut s: GameState, board: &Board, observer: u8, path: &mut Vec<u32>) {
+    fn iterate(
+        &mut self,
+        mut s: GameState,
+        mut counts: Option<Counts>,
+        board: &Board,
+        observer: u8,
+        path: &mut Vec<u32>,
+    ) {
         path.clear();
         path.push(0);
         let mut at = 0u32;
         loop {
             if at != 0 {
-                resolve_discards(&mut s, board);
+                resolve_discards_with(&mut s, |s, a| play(s, board, a, &mut counts));
             }
             if s.phase == Phase::GameOver || path.len() >= MAX_PATH {
                 break;
@@ -187,7 +279,7 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
             if !forced && at != 0 && self.arena[at as usize].visits == 0 {
                 break;
             }
-            let children = self.children(at, &s, board, &la, &actions);
+            let children = self.children(at, &s, board, &la, &actions, counts.as_ref());
             for &c in &children {
                 self.arena[c as usize].available += 1;
             }
@@ -196,9 +288,15 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
             at = self.select(&children, fallback);
             path.push(at);
             // Chance is resolved by the world's own generator.
-            rules::apply(&mut s, board, self.arena[at as usize].action);
+            play(&mut s, board, self.arena[at as usize].action, &mut counts);
         }
-        let value = self.evaluator.value(&ObserverView::of(&s, observer), board);
+        let value = match &counts {
+            Some(counts) => {
+                let la = rules::generate(&s);
+                self.judge(at, &s, board, &la, counts)
+            }
+            None => self.evaluator.value(&ObserverView::of(&s, observer), board),
+        };
         for &i in path.iter() {
             let node = &mut self.arena[i as usize];
             node.visits += 1;
@@ -207,22 +305,32 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
             }
         }
     }
-}
 
-impl<E: Evaluator, D: Determinizer> Search for SoIsmctsBot<E, D> {
-    fn decide(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> u32 {
-        if la.count() == 1 {
-            return 0;
-        }
+    /// Build the tree for `view`'s decision.
+    fn grow(&mut self, view: &ObserverView, board: &Board) {
         let observer = view.seat;
         self.arena.clear();
+        self.judged.clear();
         self.arena.push(Node::new(Action::new(0, 0), observer, 1.0));
+        let counted = self
+            .evaluator
+            .counts_cards()
+            .then(|| self.determinizer.counts(view));
         let mut path = Vec::new();
         let start = Instant::now();
         let mut done = 0u32;
         loop {
             let s = self.determinizer.sample(view, board, &mut self.rng);
-            self.iterate(s, board, observer, &mut path);
+            let counts = counted.map(|own| {
+                std::array::from_fn(|seat| {
+                    if seat == observer as usize {
+                        own
+                    } else {
+                        BeliefTracker::from_view(&ObserverView::of(&s, seat as u8))
+                    }
+                })
+            });
+            self.iterate(s, counts, board, observer, &mut path);
             done += 1;
             let spent = match self.config.time_budget {
                 Some(budget) => start.elapsed() >= budget,
@@ -232,18 +340,51 @@ impl<E: Evaluator, D: Determinizer> Search for SoIsmctsBot<E, D> {
                 break;
             }
         }
+    }
+
+    /// The nodes under the root: one per action of the decision that was tried.
+    fn root_children(&self) -> impl Iterator<Item = &Node> {
+        let mut next = self.arena[0].first_child;
+        std::iter::from_fn(move || {
+            let node = (next != NIL).then(|| &self.arena[next as usize])?;
+            next = node.next_sibling;
+            Some(node)
+        })
+    }
+
+    /// How often the search tried each action of `la`, in `la`'s order: the
+    /// target Expert Iteration trains a policy on. The counts add up to the
+    /// iterations run; a forced decision is not searched and gets all of
+    /// `config.iterations`.
+    pub fn visits(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> Vec<u32> {
+        if la.count() == 1 {
+            return vec![self.config.iterations.max(1)];
+        }
+        self.grow(view, board);
+        let mut visits = vec![0; la.count() as usize];
+        for n in self.root_children() {
+            visits[index_of(la, n.action) as usize] = n.visits;
+        }
+        visits
+    }
+}
+
+impl<E: Evaluator, D: Determinizer> Search for SoIsmctsBot<E, D> {
+    fn decide(&mut self, view: &ObserverView, board: &Board, la: &LegalActions) -> u32 {
+        if la.count() == 1 {
+            return 0;
+        }
+        self.grow(view, board);
+        let observer = view.seat;
 
         // Most visited; then better valued; then first in canonical order.
         let mut best: Option<(u32, f32, u32)> = None;
-        let mut child = self.arena[0].first_child;
-        while child != NIL {
-            let n = &self.arena[child as usize];
+        for n in self.root_children() {
             let q = n.total[observer as usize] / n.visits.max(1) as f32;
             let k = index_of(la, n.action);
             if best.is_none_or(|(v, bq, bk)| (n.visits, q, bk) > (v, bq, k)) {
                 best = Some((n.visits, q, k));
             }
-            child = n.next_sibling;
         }
         best.expect("the root has a child after one iteration").2
     }

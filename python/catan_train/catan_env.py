@@ -1,8 +1,8 @@
 """The real engine, through ``catan_py.VecEnv`` (#10, #11).
 
-Needs the ``catan-py`` extension in the environment. It has no ``clone_game``
-with the hidden state resampled, so Expert Iteration cannot run on it: that
-waits for native search.
+Needs the ``catan-py`` extension in the environment. There is no
+``clone_game``: the hidden cards never reach Python, and Expert Iteration
+searches inside the engine, through ``search``.
 """
 
 from __future__ import annotations
@@ -54,6 +54,10 @@ class CatanEnv:
             np.array(self._obs[key]) for key in ("hex", "vertex", "edge", "global", "action_mask")
         )
         return F.Obs(*arrays, schema=self.obs_spec.schema), self._seat.copy()
+
+    def search(self, rows: Sequence[int], **kwargs) -> np.ndarray:
+        """``catan_py.VecEnv.search`` over the listed games."""
+        return self._env.search([int(i) for i in rows], **kwargs)
 
     def step(self, actions: np.ndarray) -> list[GameResult | None]:
         self._obs, _, done, info = self._env.step(np.asarray(actions, np.int64))

@@ -12,7 +12,7 @@ pub use features::{Features, extract};
 pub use value::{ValueWeights, score};
 
 use catan_core::{Board, LegalActions, N_PLAYERS, Phase};
-use catan_obs::{ObserverView, absolute_seat};
+use catan_obs::{BeliefTracker, ObserverView, absolute_seat};
 
 /// What an evaluator says about a position.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +41,29 @@ pub trait Evaluator {
     /// The value vector alone, for leaves.
     fn value(&mut self, view: &ObserverView, board: &Board) -> [f32; N_PLAYERS] {
         self.evaluate(view, board, &LegalActions::EMPTY).value
+    }
+
+    /// Whether judging reads card counting, as a network trained on it does.
+    ///
+    /// [`SoIsmctsBot`](crate::search::SoIsmctsBot) then keeps a
+    /// [`BeliefTracker`] per seat along each line it simulates and calls only
+    /// [`evaluate_counted`](Evaluator::evaluate_counted), always from the seat
+    /// to move and once for a new node, keeping the priors of that call for
+    /// when the node is expanded.
+    fn counts_cards(&self) -> bool {
+        false
+    }
+
+    /// [`evaluate`](Evaluator::evaluate) with `view.seat`'s card counting.
+    fn evaluate_counted(
+        &mut self,
+        view: &ObserverView,
+        counts: &BeliefTracker,
+        board: &Board,
+        la: &LegalActions,
+    ) -> Evaluation {
+        let _ = counts;
+        self.evaluate(view, board, la)
     }
 }
 
@@ -93,13 +116,32 @@ impl Evaluator for HeuristicEvaluator {
     }
 
     fn value(&mut self, view: &ObserverView, board: &Board) -> [f32; N_PLAYERS] {
-        // Only the turn owner can win.
-        if view.phase == Phase::GameOver {
-            let winner = absolute_seat(view.seat, view.turn_owner) as usize;
-            return std::array::from_fn(|p| if p == winner { 1.0 } else { 0.0 });
+        if let Some(won) = winner_value(view) {
+            return won;
         }
         let z = std::array::from_fn(|p| score(&extract(view, board, p), &self.weights));
         softmax(z).map(|x| x as f32)
+    }
+}
+
+/// The value of a finished game, which has a winner and no estimate; `None`
+/// while it runs. Only the turn owner can win.
+pub fn winner_value(view: &ObserverView) -> Option<[f32; N_PLAYERS]> {
+    (view.phase == Phase::GameOver).then(|| {
+        let winner = absolute_seat(view.seat, view.turn_owner) as usize;
+        std::array::from_fn(|p| if p == winner { 1.0 } else { 0.0 })
+    })
+}
+
+/// Logits to probabilities, as a policy head's last step.
+pub fn softmax_in_place(logits: &mut [f32]) {
+    let top = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    for x in logits.iter_mut() {
+        *x = (*x - top).exp();
+    }
+    let sum: f32 = logits.iter().sum();
+    for x in logits {
+        *x /= sum;
     }
 }
 
