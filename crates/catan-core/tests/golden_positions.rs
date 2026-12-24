@@ -451,7 +451,7 @@ fn a_discard_offers_only_resources_actually_held() {
 fn g27_a_hand_of_fifteen_discards_seven_once_and_is_not_asked_again() {
     // The rule is floor(n / 2), taken once. Fifteen cards therefore leave
     // eight, legitimately still over the limit. Asking again — which is what a
-    // scan anchored on the turn owner does — would take four more and leave
+    // scan from the first seat does — would take four more and leave
     // four, giving up eleven of fifteen.
     let (b, mut s) = after_the_roll();
     deal(&mut s, 0, [3, 3, 3, 3, 3]);

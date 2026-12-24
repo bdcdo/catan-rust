@@ -403,9 +403,9 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
             s.bank[r] += 1;
             s.discard_owed -= 1;
             if s.discard_owed == 0 {
-                // After `p`, not from the owner: `p` may still be over the limit
-                // having given up exactly what the rules ask for, and an
-                // owner-anchored scan would pick them again.
+                // After `p`, not from seat 0: `p` may still be over the limit
+                // having given up exactly what the rules ask for, and a scan
+                // from the start would pick them again.
                 match robber::next_discarder_after(s, p as u8) {
                     Some(q) => {
                         s.current = q;
@@ -630,12 +630,16 @@ fn play_knight(s: &mut GameState, p: usize) {
 /// `K_ROLL` except throwing them.
 ///
 /// For a caller that brings its own dice, such as a referee or a replay of
-/// another engine's game. It must be legal to roll (`Phase::Roll`), and the
-/// state's generator is left where it was.
+/// another engine's game. The state's generator is left where it was.
+///
+/// # Panics
+///
+/// Outside `Phase::Roll`, or if two dice cannot show `sum`. Both come from
+/// outside the engine, so they are checked in release builds too.
 #[inline]
 pub fn resolve_roll(s: &mut GameState, board: &Board, sum: u8) {
-    debug_assert_eq!(s.phase, Phase::Roll, "rolled outside the roll phase");
-    debug_assert!((2..=12).contains(&sum), "two dice cannot show {sum}");
+    assert!(s.phase == Phase::Roll, "rolled outside the roll phase");
+    assert!((2..=12).contains(&sum), "two dice cannot show {sum}");
     s.turn_flags |= flags::ROLLED;
     if sum == 7 {
         begin_seven(s);

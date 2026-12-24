@@ -21,7 +21,7 @@ use catan_bots::{Search, ValueWeights};
 use catan_core::action::*;
 use catan_core::board::{GENERIC_PORT, N_PORT_KINDS, STANDARD_PORT_KINDS};
 use catan_core::cards::*;
-use catan_core::rules::{self, longest_road, production, victory};
+use catan_core::rules::{self, longest_road, victory};
 use catan_core::state::{NO_HOLDER, flags};
 use catan_core::topology::coords::{CORNER_OFFSETS, hex_center};
 use catan_core::topology::*;
@@ -380,14 +380,12 @@ fn their_shortage(before: &GameState, after: &mut GameState, board: &Board, roll
     }
 }
 
-/// Catanatron's tree over our engine: their chance model, their discard order,
-/// and a window reopened at chance nodes. It sees the whole state, as theirs
+/// Catanatron's tree over our engine: their chance model, their road
+/// bookkeeping, and a window reopened at chance nodes. It sees the whole state, as theirs
 /// does; this is a correctness instrument and not a player.
 #[derive(Clone, Copy)]
 struct Node {
     s: GameState,
-    /// Cards each seat still has to discard.
-    owed: [u8; N_PLAYERS],
     roads: Roads,
 }
 
@@ -474,39 +472,14 @@ impl Node {
             K_ROLL => (2u8..=12)
                 .map(|roll| {
                     let mut n = *self;
-                    n.s.turn_flags |= flags::ROLLED;
-                    if roll == 7 {
-                        n.owed = std::array::from_fn(|p| {
-                            let held = n.s.players[p].hand_size() as u8;
-                            if u32::from(held) > HAND_LIMIT {
-                                held / 2
-                            } else {
-                                0
-                            }
-                        });
-                        n.next_discarder(0);
-                    } else {
-                        production::distribute(&mut n.s, board, roll);
+                    rules::resolve_roll(&mut n.s, board, roll);
+                    if roll != 7 {
                         their_shortage(&self.s, &mut n.s, board, roll);
-                        n.s.phase = Phase::Main;
                     }
                     let ways = 6 - roll.abs_diff(7);
                     ((0..ways).fold(0.0, |p, _| p + 1.0 / 36.0), n)
                 })
                 .collect(),
-            K_DISCARD => {
-                let r = play[0].arg() as usize;
-                let mut n = *self;
-                n.s.players[me].hand[r] -= 1;
-                n.s.bank[r] += 1;
-                n.owed[me] -= 1;
-                if n.owed[me] == 0 {
-                    n.next_discarder(me + 1);
-                } else {
-                    n.s.discard_owed = n.owed[me];
-                }
-                one(n)
-            }
             K_BUY_DEV => {
                 let pool: [u32; N_DEV_KINDS] = std::array::from_fn(|k| {
                     let held: u32 = (0..N_PLAYERS)
@@ -558,22 +531,6 @@ impl Node {
             _ => one(self
                 .play_out(board, play)
                 .expect("a play from this position")),
-        }
-    }
-
-    /// Theirs go in seat order from the first seat, not from the turn owner.
-    fn next_discarder(&mut self, from: usize) {
-        match (from..N_PLAYERS).find(|&p| self.owed[p] > 0) {
-            Some(p) => {
-                self.s.phase = Phase::Discard;
-                self.s.current = p as u8;
-                self.s.discard_owed = self.owed[p];
-            }
-            None => {
-                self.s.phase = Phase::MoveRobber;
-                self.s.current = self.s.owner();
-                self.s.discard_owed = 0;
-            }
         }
     }
 
@@ -705,11 +662,7 @@ fn compare(i: usize, line: &Value, tally: &mut Tally) {
         });
     }
 
-    let node = Node {
-        s,
-        owed: std::array::from_fn(|p| u(&line["discard"][p])),
-        roads,
-    };
+    let node = Node { s, roads };
     // Road Building that could place nothing is dropped by `Node::plays`, as
     // they drop it.
     let offered = node.plays(&board);
@@ -737,12 +690,7 @@ fn compare(i: usize, line: &Value, tally: &mut Tally) {
         let Some(theirs) = theirs.as_f64() else {
             continue;
         };
-        // Their discard order differs, so go through the tree's transition.
-        let next = if play[0].kind() == K_DISCARD {
-            Some(node.children(&board, play)[0].1)
-        } else {
-            node.play_out(&board, play)
-        };
+        let next = node.play_out(&board, play);
         let ours = next.map(|n| value(&n.s, &board, me));
         tally.check(
             "value after an action",

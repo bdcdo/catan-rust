@@ -328,6 +328,22 @@ fn a_roll_given_from_outside_leaves_the_generator_alone() {
     assert!(after == s, "something besides the phase and the flag moved");
 }
 
+/// A second roll in one turn would pay production twice.
+#[test]
+#[should_panic(expected = "rolled outside the roll phase")]
+fn a_roll_given_from_outside_is_refused_after_the_roll() {
+    let (b, mut s) = at_the_roll(1);
+    rules::resolve_roll(&mut s, &b, 8);
+    rules::resolve_roll(&mut s, &b, 8);
+}
+
+#[test]
+#[should_panic(expected = "two dice cannot show 1")]
+fn a_roll_given_from_outside_has_to_be_a_sum_of_two_dice() {
+    let (b, mut s) = at_the_roll(1);
+    rules::resolve_roll(&mut s, &b, 1);
+}
+
 /// A roll that is not seven pays out and moves to `Main`, through `apply`.
 #[test]
 fn rolling_anything_else_pays_out_and_opens_the_main_phase() {
