@@ -14,7 +14,9 @@ pub mod chance;
 pub mod eval;
 pub mod ladder;
 pub mod search;
+pub mod spec;
 
 pub use bot::{AnyBot, Seated};
 pub use eval::{Evaluation, Evaluator, HeuristicEvaluator, Score, ValueWeights};
 pub use search::{Determinizer, FromView, Search};
+pub use spec::BotSpec;

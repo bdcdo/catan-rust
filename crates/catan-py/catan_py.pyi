@@ -19,7 +19,29 @@ F_EDGE: int
 F_GLOBAL: int
 FLAT_DIM: int
 
-# "agent" | "random" | "heuristic" | a .ctnn path | Network | (path or Network, temperature)
+# Who sits somewhere:
+#   "agent"                          decided from Python (VecEnv only)
+#   a bot of `catan-bots`, by name   see below
+#   a .ctnn path or a Network        samples at temperature 1
+#   (path or Network, temperature)   0 plays the argmax
+#   (mcts bot, path or Network)      IS-MCTS with the checkpoint as evaluator
+#
+# Bots are "first", "random", "weighted", "value" (one ply), "alphabeta",
+# "turn" (the rest of the turn) and "mcts", each optionally followed by ":" and
+# key=value pairs separated by commas:
+#   alphabeta: depth (2)
+#   turn:      top_k (6), max_depth (6), node_budget (600), worlds (1)
+#   mcts:      iterations (600), c_puct (0.6, or 1.5 with a checkpoint)
+# as in "mcts:iterations=200,c_puct=1.0". ("random" on its own is the engine's
+# uniform policy, the same play as the bot's.) A wall-clock `time_ms` is refused, so
+# that the same seed gives the same games on any machine and thread count.
+#
+# A bot sees what its seat sees. Named bots sample the hidden cards from that
+# alone; (mcts, checkpoint) also counts cards, as `VecEnv.search` does.
+#
+# Loading refuses weights that are not finite. A checkpoint that still overflows
+# while (mcts, checkpoint) searches with it raises `PanicException`, and the
+# VecEnv needs a `reset` before the next `step`.
 Player = Any
 
 class Network:
