@@ -8,8 +8,9 @@ use catan_core::policy::Policy;
 use catan_core::{Board, LegalActions, PlayerView};
 use catan_obs::ObserverView;
 
-use crate::eval::{HeuristicEvaluator, ValueWeights};
+use crate::eval::HeuristicEvaluator;
 use crate::search::{ExpectiAlphaBetaBot, Search, SoIsmctsBot, TurnSearchBot, ValueFunctionBot};
+use crate::spec::BotSpec;
 
 /// Adapts a [`Search`] to the engine's `Policy`: the borrowed view is copied
 /// into the value a search keeps.
@@ -156,17 +157,13 @@ impl Kind {
         }
     }
 
+    pub fn parse(name: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.name() == name)
+    }
+
     /// The bot with its default settings.
     pub fn build(self, seed: u64) -> AnyBot {
-        match self {
-            Kind::First => AnyBot::First(FirstBot),
-            Kind::Random => AnyBot::Random(RandomBot::new(seed)),
-            Kind::Weighted => AnyBot::Weighted(WeightedRandomBot::new(seed)),
-            Kind::Value => AnyBot::Value(ValueFunctionBot::new(seed, ValueWeights::CATANATRON)),
-            Kind::AlphaBeta => AnyBot::AlphaBeta(ExpectiAlphaBetaBot::new(seed)),
-            Kind::Turn => AnyBot::Turn(TurnSearchBot::new(seed, HeuristicEvaluator::default())),
-            Kind::Mcts => AnyBot::Mcts(SoIsmctsBot::new(seed, HeuristicEvaluator::default())),
-        }
+        BotSpec::from(self).build(seed)
     }
 }
 
