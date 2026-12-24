@@ -222,9 +222,6 @@ impl Header {
             .chunks_exact(4)
             .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
             .collect();
-        if params.iter().any(|p| !p.is_finite()) {
-            return Err(invalid("non-finite weight"));
-        }
         Ok((header, params))
     }
 }

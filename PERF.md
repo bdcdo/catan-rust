@@ -462,13 +462,14 @@ of it compares with the engine figures above.
 
 One forward pass on one core, in µs. Before and after interleaved in one
 process, best of 30 rounds, over 32 observations from real games (82% zeros),
-random weights:
+random weights. Box D is the median of three such runs, which spread by about
+10%:
 
 | box D | before | after, no AVX | after, AVX2 | after, AVX-512 |
 |---|---:|---:|---:|---:|
-| GNN 64x6 | 856 | 409 | 195 | **142** |
-| GNN 72x6 | 1066 | 570 | 281 | **215** |
-| MLP 256x2 | 38.7 | 26.0 | 19.6 | **17.3** |
+| GNN 64x6 | 827 | 391 | 188 | **142** |
+| GNN 72x6 | 1022 | 555 | 285 | **217** |
+| MLP 256x2 | 34.9 | 23.3 | 18.4 | **15.6** |
 
 | A18 Pro | before | after |
 |---|---:|---:|
@@ -482,12 +483,12 @@ all the nodes of a type are one matrix, so a pass over a layer's weights serves
 multiplied once per layer; and the sums of `LayerNorm` run as 16 partial sums.
 
 `VecEnv` with three checkpoint opponents, agent decisions/s inside `step()`,
-`python crates/catan-py/bench.py` on box D, three alternating rounds:
+`python crates/catan-py/bench.py` on box D, six alternating rounds:
 
 | opponents | before | after |
 |---|---:|---:|
-| GNN 64x6 | 1.10 k to 1.12 k | 5.8 k to 6.1 k |
-| MLP 256x2 | 21 k to 24 k | 38 k to 45 k |
+| GNN 64x6 | 0.98 k to 1.14 k | 4.7 k to 6.0 k |
+| MLP 256x2 | 15 k to 23 k | 28 k to 51 k |
 
 `cargo bench -p catan-nn` times a single pass.
 
@@ -510,11 +511,12 @@ columns are the intrinsics prototype of the kernel, with the same weight layout.
 | 19 x 192 x 64 | 72 | 95 | 50 | 60 |
 | 1 x 256 x 64 | 55 | 64 | 4.7 | 20 |
 
-**Batching positions.** Not implemented. Inside the network the kernel already
-runs at about the speed it has in isolation, so node matrices have nothing to
-gain from more rows. The work done one row at a time (the global node and the
-heads) is under 2% of the multiply-adds, and `VecEnv` already spreads positions
-over threads.
+**Batching positions.** Not implemented. A pass already hands the kernel 19 to
+72 rows at a time, so more rows could only help by reusing weights already in
+cache. Running each layer over several positions before the next one, which is
+what a batch would do, made a position slower, not faster (64x6, one thread, µs
+per position: 154 alone, 181 in fours, 184 in sixteens, 213 in sixty-fours; four
+threads tell the same story).
 
 **Quantisation.** Rounding the weights alone, leaving all arithmetic in `f32`,
 already misses the 1e-5 tolerance against PyTorch (random 64x6 weights, largest

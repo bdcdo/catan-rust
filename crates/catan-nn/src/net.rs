@@ -11,7 +11,7 @@ use catan_core::topology::{
 };
 
 use crate::format::{Arch, Error, Header, invalid};
-use crate::layers::{Isa, LayerNorm, Linear, Panel, Params, relu};
+use crate::layers::{Bias, Isa, LayerNorm, Linear, Params, relu};
 
 /// One position, already encoded. Row-major: `hex` is `[19, f_hex]`, and so on.
 #[derive(Clone, Copy)]
@@ -78,7 +78,7 @@ pub struct Scratch {
     /// The three means the global node receives, then the heads' hidden layer.
     pooled: Vec<f32>,
     /// A layer's bias with the inputs shared by all rows folded in.
-    bias: Vec<Panel>,
+    bias: Bias,
 }
 
 /// One embedding per hex, vertex, edge and for the whole game.
@@ -377,6 +377,10 @@ impl Network {
                 params.len(),
                 header.n_params()
             )));
+        }
+        // The kernel skips zero inputs, which would hide a NaN behind one.
+        if params.iter().any(|p| !p.is_finite()) {
+            return Err(invalid("non-finite weight"));
         }
         let mut reader = Params(&params);
         let body = match header.arch {

@@ -1,7 +1,7 @@
 //! One forward pass, one position, one core: `cargo bench -p catan-nn`.
 //!
-//! The weights and features are random, which changes nothing about the cost:
-//! no kernel here branches on a value.
+//! The weights are random, which changes nothing about the cost. The features
+//! are as sparse as a real observation's, which does: a lone row skips zeros.
 
 use std::hint::black_box;
 
@@ -28,8 +28,9 @@ fn forward(c: &mut Criterion) {
             aux_dim: 16,
         };
         let net = Network::random(header, 7).unwrap();
+        // About one feature in six is set, as in the observations of real games.
         let input: Vec<f32> = (0..header.flat_input())
-            .map(|i| (i % 7) as f32 / 7.0)
+            .map(|i| if i % 11 < 2 { 0.5 } else { 0.0 })
             .collect();
         let obs = Observation::from_flat(&header, &input);
         let mut scratch = Scratch::default();
