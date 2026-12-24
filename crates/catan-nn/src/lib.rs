@@ -5,6 +5,9 @@
 //! `FORMAT.md`; `tools/ctnn_reference.py` is the PyTorch side of the same page.
 //! This crate does not know how a position becomes features: the caller encodes,
 //! and the header's `obs_schema` records which encoder the weights expect.
+//!
+//! The widest instruction set the CPU has is picked at run time, and the output
+//! is the same to the bit whichever it is.
 
 pub mod format;
 mod layers;

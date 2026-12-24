@@ -12,6 +12,8 @@ dependencies = ["numpy>=1.26", "torch>=2.4"]
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 modal = ["modal>=1.0"]
+# Evaluation on a Mac's GPU.
+mlx = ["mlx>=0.33; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 
 [tool.setuptools]
 packages = ["catan_train", "experiments"]

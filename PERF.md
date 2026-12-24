@@ -15,11 +15,11 @@ unless told `--ports shifted`, and the two play different games. The throughput
 gate and the benches play the default board, so they are on classic ports now.
 
 Benchmark numbers are only comparable within a single runner class, and this
-file holds **three separate measurement sessions on three different machines**.
+file holds **four separate measurement sessions on different machines**.
 Their absolute numbers must not be compared across the divide. Each session is
 internally interleaved, so the before/after *within* a section is real.
 
-The machines are named rather than described, because two of the three are Xeons
+The machines are named rather than described, because two of them are Xeons
 at the same 2.80 GHz and are not the same box. A clock speed is not an identifier.
 
 | section | machine | what it is |
@@ -27,6 +27,7 @@ at the same 2.80 GHz and are not the same box. A clock speed is not an identifie
 | [where it stands today](#where-it-stands-today) and [the M3 decision model](#the-m3-decision-model-changed-the-denominators) | **box C** — Xeon 2.80 GHz, 4 cores | this commit, against its parent |
 | [M2 gate](#m2-gate) through [`pdep`](#pdep-and-why-target-cpunative-is-banned) | **box B** — Xeon 2.80 GHz, avx2 + bmi2 | **M2**, the state at the gate, against **after review**, the pass that gated the victory-point refresh and narrowed the production payout |
 | [after the review pass](#after-the-review-pass) onward | **box A** — Xeon 2.10 GHz | the end-of-turn refresh, and everything up to the M3 model |
+| [the networks on the CPU](#the-networks-on-the-cpu) | **box D** — AMD EPYC, and an Apple A18 Pro | `catan-nn`, against its parent |
 
 The two historical sessions predate the split of `decisions` into `actions`
 (every applied action, the engine-work denominator) and `decisions` (positions a
@@ -456,3 +457,105 @@ Two other levers are untouched and worth naming: profile-guided optimisation,
 which is the usual next ~10% on a workload this branchy, and running games
 across cores — `play_many` is single-threaded because the M2 gate is defined on
 one core, not because anything in the engine resists it.
+
+## The networks on the CPU
+
+`catan-nn`'s forward pass, measured on a fourth machine and on a laptop, so none
+of it compares with the engine figures above.
+
+- **box D**: a cloud VM, AMD EPYC (family 26, Zen 5), 4 vCPUs, AVX-512.
+- **A18 Pro**: Apple Silicon, NEON only. The build was cross-compiled on box D.
+
+One forward pass on one core, in µs. Before and after interleaved in one
+process, best of 30 rounds, over 32 observations from real games (82% zeros),
+random weights. Box D is the median of three such runs, which spread by about
+10%:
+
+| box D | before | after, no AVX | after, AVX2 | after, AVX-512 |
+|---|---:|---:|---:|---:|
+| GNN 64x6 | 827 | 391 | 188 | **142** |
+| GNN 72x6 | 1022 | 555 | 285 | **217** |
+| MLP 256x2 | 34.9 | 23.3 | 18.4 | **15.6** |
+
+| A18 Pro | before | after |
+|---|---:|---:|
+| GNN 64x6 | 1066 | **350** |
+| GNN 72x6 | 1582 | **553** |
+| MLP 256x2 | 51.1 | **17.9** |
+
+A 64x6 pass is 12.3 M multiply-adds. What the change does, and nothing else:
+all the nodes of a type are one matrix, so a pass over a layer's weights serves
+2, 4 or 8 rows; the global embedding, which every node of a layer receives, is
+multiplied once per layer; and the sums of `LayerNorm` run as 16 partial sums.
+
+`VecEnv` with three checkpoint opponents, agent decisions/s inside `step()`,
+`python crates/catan-py/bench.py` on box D, six alternating rounds:
+
+| opponents | before | after |
+|---|---:|---:|
+| GNN 64x6 | 0.98 k to 1.14 k | 4.7 k to 6.0 k |
+| MLP 256x2 | 15 k to 23 k | 28 k to 51 k |
+
+`cargo bench -p catan-nn` times a single pass.
+
+### Measured and not adopted
+
+**FMA.** On box D it moves the whole pass by at most 2% (195 against 197 µs with
+AVX2, 142 against 140 µs with AVX-512). On the A18 Pro a hand-written NEON
+kernel goes from 31 to 58 GMAC/s with it, so there it is worth having; it is not
+used because the outputs are now the same bits on x86-64 and AArch64, which
+fusing only on ARM would end.
+
+**A library.** The matrix product alone, GMAC/s on box D, one core. Both crates
+choose FMA or AVX-512 at run time, so their results depend on the CPU. The "own"
+columns are the intrinsics prototype of the kernel, with the same weight layout.
+
+| rows x inputs x outputs | own, AVX2 | own, AVX-512 | `matrixmultiply` 0.3 | `gemm` 0.19 |
+|---|---:|---:|---:|---:|
+| 54 x 256 x 64 | 73 | 94 to 102 | 75 | 67 |
+| 72 x 192 x 64 | 73 | 95 to 100 | 68 | 69 |
+| 19 x 192 x 64 | 72 | 95 | 50 | 60 |
+| 1 x 256 x 64 | 55 | 64 | 4.7 | 20 |
+
+**Batching positions.** Not implemented. A pass already hands the kernel 19 to
+72 rows at a time, so more rows could only help by reusing weights already in
+cache. Running each layer over several positions before the next one, which is
+what a batch would do, made a position slower, not faster (64x6, one thread, µs
+per position: 154 alone, 181 in fours, 184 in sixteens, 213 in sixty-fours; four
+threads tell the same story).
+
+**Quantisation.** Rounding the weights alone, leaving all arithmetic in `f32`,
+already misses the 1e-5 tolerance against PyTorch (random 64x6 weights, largest
+output difference): `f16` 5.3e-5, `bf16` 4.4e-4, `int8` 1.1e-3.
+
+### On the Mac's GPU (MLX)
+
+`python/catan_train/mlx_eval.py` runs the BoardGNN from the same `.ctnn` on the
+GPU. Measured from Python on the A18 Pro (5 GPU cores, 8 GB; MLX 0.33.0, torch
+2.16.0), positions/s by positions per call, best of 3, with other processes
+running (load average 3 to 5). "Rust" is `catan_py.Network.forward`, which
+spreads a batch over the cores. Weights are random and inputs 82% zeros.
+
+| batch | MLX GPU, 64x6 | torch MPS, 64x6 | Rust, 64x6 | MLX GPU, 72x6 | torch MPS, 72x6 | Rust, 72x6 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1.1 k | 0.4 k | **1.8 k** | 1.0 k | 0.4 k | **1.5 k** |
+| 4 | 4.1 k | 1.1 k | **4.4 k** | **4.4 k** | 1.0 k | 3.2 k |
+| 8 | **7.3 k** | 1.9 k | 4.5 k | **6.6 k** | 1.9 k | 3.3 k |
+| 16 | **11.7 k** | 3.7 k | 5.5 k | **8.6 k** | 3.1 k | 4.2 k |
+| 32 | **13.7 k** | 4.9 k | 5.7 k | **10.1 k** | 6.4 k | 4.6 k |
+| 64 | **15.8 k** | 9.2 k | 6.2 k | **11.1 k** | 7.6 k | 4.6 k |
+| 128 | **16.7 k** | 9.8 k | 6.2 k | **11.4 k** | 8.4 k | 4.8 k |
+| 256 | **13.4 k** | 9.2 k | 6.2 k | **9.8 k** | 8.0 k | 4.7 k |
+| 512 | **12.7 k** | 7.9 k | 6.0 k | **9.4 k** | 6.5 k | 4.7 k |
+
+With the machine loaded by other work (load average 8 to 11), every column fell
+and MLX needed about 32 positions to pull clearly ahead.
+
+The graph is compiled once per batch size. The first call at a new size takes 3
+to 4 ms longer than the ones after it, so sizes need no padding. The largest
+difference from the Rust outputs on 512 positions was 1.4e-6.
+
+MLX keeps freed buffers, and after every batch size from 1 to 256 at 72x6 it was
+holding 5.4 GB. The evaluator limits that cache to 512 MB, under which 100 calls
+of random size run at 7.6 k to 8.2 k positions/s, against 4.1 k to 4.8 k
+without the limit.
