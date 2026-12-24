@@ -53,14 +53,22 @@ image = (
         "sh /tmp/rustup.sh -y --profile minimal --default-toolchain none",
     )
     .uv_pip_install("torch==2.16.0", "numpy==2.5.5")
-)
-for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
-    image = image.add_local_file(REPO / name, f"/src/{name}", copy=True)
-image = (
+    # Its own layer, so a change to the engine does not download Rust again.
+    .add_local_file(REPO / "rust-toolchain.toml", "/src/rust-toolchain.toml", copy=True)
+    .run_commands('cd /src && "$HOME/.cargo/bin/rustup" toolchain install')
+    .add_local_file(REPO / "Cargo.toml", "/src/Cargo.toml", copy=True)
+    .add_local_file(REPO / "Cargo.lock", "/src/Cargo.lock", copy=True)
     # Bytecode from local test runs would rebuild the engine for nothing.
-    image.add_local_dir(REPO / "crates", "/src/crates", copy=True, ignore=["**/__pycache__"])
+    .add_local_dir(REPO / "crates", "/src/crates", copy=True, ignore=["**/__pycache__"])
     .run_commands('PATH="$HOME/.cargo/bin:$PATH" pip install /src/crates/catan-py')
-    .env({"CATAN_T3_GPU": T3_GPU, "CATAN_T3_HOURS": str(T3_HOURS)})
+    .env(
+        {
+            "CATAN_T3_GPU": T3_GPU,
+            "CATAN_T3_HOURS": str(T3_HOURS),
+            # The engine's threads match the cores paid for, not the host's.
+            "RAYON_NUM_THREADS": str(CPUS),
+        }
+    )
     .add_local_python_source("catan_train", "experiments")
 )
 
