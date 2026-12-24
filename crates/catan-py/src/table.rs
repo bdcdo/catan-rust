@@ -438,30 +438,42 @@ mod tests {
             while real.advance(&Settings::default(), None) && decisions < 1200 {
                 decisions += 1;
                 let me = real.state.current as usize;
-                let kind = &kinds[(me + game as usize) % kinds.len()];
                 let mut other = reshuffled(&real, &mut random);
-                let chosen = [&mut real, &mut other].map(|t| {
-                    decide(
-                        kind,
-                        PlayerView::new(&t.state, me as u8),
-                        &t.board,
-                        &t.legal,
-                        t.trackers[me].as_ref(),
-                        &mut t.random[me],
-                        &mut t.rng,
-                    )
-                });
-                assert_eq!(chosen[0], chosen[1], "game {game} decision {decisions}");
+                let mut played = None;
+                for (i, kind) in kinds.iter().enumerate() {
+                    // Both tables draw from the same generators, and each kind
+                    // moves them on from where the last one left them.
+                    let chosen = [&mut real, &mut other].map(|t| {
+                        decide(
+                            kind,
+                            PlayerView::new(&t.state, me as u8),
+                            &t.board,
+                            &t.legal,
+                            t.trackers[me].as_ref(),
+                            &mut t.random[me],
+                            &mut t.rng,
+                        )
+                    });
+                    assert_eq!(
+                        chosen[0], chosen[1],
+                        "kind {i}, game {game} decision {decisions}"
+                    );
+                    if i == (me + game as usize) % kinds.len() {
+                        played = Some(chosen[0]);
+                    }
+                }
                 positions += 1;
                 changed += usize::from(
                     other.state.players.map(|p| (p.hand, p.devs))
                         != real.state.players.map(|p| (p.hand, p.devs)),
                 );
-                real.apply(chosen[0]);
+                real.apply(played.expect("one of the kinds moves"));
             }
         }
+        // A floor against a vacuous pass. It is low because card counting often
+        // knows a rival's whole hand, and then the new deal is the old one.
         assert!(
-            changed > positions / 3,
+            changed > positions / 4,
             "only {changed} of {positions} positions were actually reshuffled"
         );
     }
