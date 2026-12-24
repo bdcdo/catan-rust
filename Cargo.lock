@@ -102,6 +102,7 @@ dependencies = [
 name = "catan-py"
 version = "0.1.0"
 dependencies = [
+ "catan-bots",
  "catan-core",
  "catan-nn",
  "catan-obs",
