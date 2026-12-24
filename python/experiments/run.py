@@ -105,10 +105,6 @@ def validate_config(config: dict) -> None:
         raise ValueError(f"unknown env {config['env']!r}, have {sorted(ENVS)}")
     if ports_of(config) not in topology.PORT_EDGES:
         raise ValueError(f"unknown ports {config['ports']!r}, have {sorted(topology.PORT_EDGES)}")
-    # Records from before the key existed played "shifted", so a copy of one
-    # must not fall back to the default against its weights.
-    if config["baseline"] != "random" and "ports" not in config:
-        raise ValueError("a weights baseline needs 'ports', the layout to measure it on")
     for stage, d in config["stages"].items():
         if stage not in STAGES:
             raise ValueError(f"unknown stage {stage!r}, have {sorted(STAGES)}")
@@ -116,6 +112,10 @@ def validate_config(config: dict) -> None:
         _check_keys(f"stage {stage!r}", d, cls, extra)
         if not d.get("share", 0) > 0:
             raise ValueError(f"stage {stage!r} needs a positive share")
+    # Weights and datasets carry no layout, and those from before the key existed
+    # were made on "shifted": they must not meet the default unannounced.
+    if (files := input_files(config)) and "ports" not in config:
+        raise ValueError(f"a config that reads {files} needs 'ports', the layout to play them on")
     env = ENVS[config["env"]]
     imitation, exit_ = (config["stages"].get(s, {}) for s in ("imitation", "exit"))
     teacher = imitation.get("teacher", TEACHERS[0])

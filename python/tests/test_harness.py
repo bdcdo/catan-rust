@@ -175,10 +175,18 @@ def test_unknown_ports_fail_before_training(change):
         run.validate_config(config)
 
 
-def test_a_weights_baseline_states_its_ports():
-    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text())
-    config["baseline"] = "weights.ctnn"
-    with pytest.raises(ValueError, match="ports"):
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"baseline": "weights.ctnn"},
+        {"stages": {"ppo": {"share": 1.0, "anchor": "weights.ctnn"}}},
+        {"stages": {"imitation": {"share": 1.0, "data": ["games.npz"]}}},
+    ],
+    ids=["baseline", "anchor", "data"],
+)
+def test_a_config_that_reads_files_states_its_ports(change):
+    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | change
+    with pytest.raises(ValueError, match="needs 'ports'"):
         run.validate_config(config)
     run.validate_config(config | {"ports": "shifted"})
 

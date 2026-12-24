@@ -25,7 +25,7 @@ use catan_core::rules::{self, longest_road, victory};
 use catan_core::state::{NO_HOLDER, flags};
 use catan_core::topology::coords::{CORNER_OFFSETS, hex_center};
 use catan_core::topology::*;
-use catan_core::{Action, Board, GameState, N_PLAYERS, Phase};
+use catan_core::{Action, Board, GameState, N_PLAYERS, Phase, PortLayout};
 use catan_obs::ObserverView;
 use serde_json::Value;
 
@@ -113,7 +113,7 @@ fn parse(line: &Value) -> Position {
 
     // Their harbors sit on the classic edges, as ours do, so only the kinds
     // come from the dump.
-    let harbors = Board::standard().port_edges;
+    let harbors = PortLayout::Classic.edges();
     let mut kinds = [None; N_PORTS];
     for port in list(&line["ports"]) {
         let e = edge(&port[1], &port[2]);
