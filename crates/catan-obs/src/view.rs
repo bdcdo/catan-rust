@@ -73,8 +73,8 @@ pub struct ObserverView {
 }
 
 impl From<PlayerView<'_>> for ObserverView {
-    // Reads every accessor of the view, so the gate in `tests/hygiene.rs` holds
-    // each of them to the permutation invariance.
+    // A new accessor of the view has to be read here, which is what puts it
+    // under the gate in `tests/hygiene.rs`.
     fn from(v: PlayerView<'_>) -> ObserverView {
         let seat = v.seat();
         let rel = |abs: u8| {

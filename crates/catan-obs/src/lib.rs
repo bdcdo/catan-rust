@@ -1,6 +1,6 @@
 //! What one seat at the table can know, and nothing else.
 //!
-//! [`PlayerView`] draws the line between the public, the derivable and the
+//! [`PlayerView`](catan_core::PlayerView) draws the line between the public, the derivable and the
 //! hidden, and lends a seat the public part and its own cards; it is what a
 //! [`Policy`](catan_core::policy::Policy) is handed. [`ObserverView`] is the
 //! same thing as a value. [`BeliefTracker`] is the derivable part. [`encode`]
@@ -19,7 +19,6 @@ pub mod graph;
 pub mod view;
 
 pub use belief::{BeliefTracker, HandBelief};
-pub use catan_core::view::PlayerView;
 pub use graph::{
     EncodeOptions, F_E, F_G, F_H, F_V, GraphObs, GraphObsMut, action_from_index, action_index,
     encode,

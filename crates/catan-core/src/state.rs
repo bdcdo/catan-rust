@@ -85,6 +85,23 @@ pub mod flags {
     pub const ROLLED: u8 = 1 << 1;
 }
 
+// The supply of pieces, shared with `SeatView`, which knows the same boards.
+
+#[inline]
+pub(crate) fn roads_left(roads: u128) -> u32 {
+    MAX_ROADS - roads.count_ones()
+}
+
+#[inline]
+pub(crate) fn settlements_left(settlements: u64) -> u32 {
+    MAX_SETTLEMENTS - settlements.count_ones()
+}
+
+#[inline]
+pub(crate) fn cities_left(cities: u64) -> u32 {
+    MAX_CITIES - cities.count_ones()
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PlayerState {
@@ -141,17 +158,17 @@ impl PlayerState {
     /// Upgrading a settlement to a city returns the settlement to the supply.
     #[inline]
     pub fn roads_left(&self) -> u32 {
-        MAX_ROADS - self.roads.count_ones()
+        roads_left(self.roads)
     }
 
     #[inline]
     pub fn settlements_left(&self) -> u32 {
-        MAX_SETTLEMENTS - self.settlements.count_ones()
+        settlements_left(self.settlements)
     }
 
     #[inline]
     pub fn cities_left(&self) -> u32 {
-        MAX_CITIES - self.cities.count_ones()
+        cities_left(self.cities)
     }
 
     /// Every intersection carrying one of this player's buildings.

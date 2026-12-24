@@ -44,9 +44,21 @@
 //!     }
 //! }
 //! ```
+//!
+//! ```compile_fail
+//! use catan_core::{Board, LegalActions, PlayerView, policy::Policy};
+//!
+//! struct Peek;
+//! impl Policy for Peek {
+//!     fn choose(&mut self, view: PlayerView<'_>, _: &Board, _: &LegalActions, _: u32) -> u32 {
+//!         let _ = view.s.players[1].hand;
+//!         0
+//!     }
+//! }
+//! ```
 
 use crate::cards::*;
-use crate::state::{GameState, N_PLAYERS, Phase};
+use crate::state::{self, GameState, N_PLAYERS, Phase};
 
 /// What everybody can see about one seat.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -69,17 +81,17 @@ pub struct SeatView {
 impl SeatView {
     #[inline]
     pub fn roads_left(&self) -> u32 {
-        MAX_ROADS - self.roads.count_ones()
+        state::roads_left(self.roads)
     }
 
     #[inline]
     pub fn settlements_left(&self) -> u32 {
-        MAX_SETTLEMENTS - self.settlements.count_ones()
+        state::settlements_left(self.settlements)
     }
 
     #[inline]
     pub fn cities_left(&self) -> u32 {
-        MAX_CITIES - self.cities.count_ones()
+        state::cities_left(self.cities)
     }
 }
 
@@ -103,6 +115,12 @@ impl<'a> PlayerView<'a> {
     pub fn new(s: &'a GameState, seat: u8) -> PlayerView<'a> {
         assert!((seat as usize) < N_PLAYERS, "no such seat: {seat}");
         PlayerView { s, seat }
+    }
+
+    /// The view of the seat that must act, which is the one a policy gets.
+    #[inline]
+    pub fn to_act(s: &'a GameState) -> PlayerView<'a> {
+        PlayerView::new(s, s.current)
     }
 
     /// Whose view this is.

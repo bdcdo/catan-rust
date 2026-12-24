@@ -141,7 +141,7 @@ mod tests {
     /// The gate of issue #20 for the built-ins.
     #[test]
     fn built_ins_ignore_hidden_cards() {
-        let mut rng = 7;
+        let (mut positions, mut changed, mut rng) = (0, 0, 7);
         for seed in 0..8 {
             let board = benchmark_board(seed);
             let mut s = GameState::new(seed, &board);
@@ -156,6 +156,11 @@ mod tests {
                 if n > 1 && ply.is_multiple_of(13) {
                     let other =
                         BeliefTracker::from_view(&seen).determinize(&seen, &board, &mut rng);
+                    positions += 1;
+                    changed += u32::from(
+                        other.players.map(|p| (p.hand, p.devs))
+                            != s.players.map(|p| (p.hand, p.devs)),
+                    );
                     for kind in BuiltinKind::ALL {
                         let choose = |state| {
                             let view = PlayerView::new(state, s.current);
@@ -164,10 +169,14 @@ mod tests {
                         assert_eq!(choose(&s), choose(&other), "{}", kind.name());
                     }
                 }
-                let k = driver.choose(PlayerView::new(&s, s.current), &board, &la, n);
+                let k = driver.choose(PlayerView::to_act(&s), &board, &la, n);
                 rules::apply(&mut s, &board, la.select(k));
             }
         }
+        assert!(
+            changed > positions / 3,
+            "only {changed} of {positions} positions were actually reshuffled"
+        );
     }
 
     /// The weights are the whole policy, so measure them.

@@ -241,7 +241,7 @@ pub fn play_game_capped<P: Policies>(
             if n == 1 {
                 0
             } else {
-                policies.choose(PlayerView::new(&s, s.current), board, &la, n)
+                policies.choose(PlayerView::to_act(&s), board, &la, n)
             }
         } else {
             0

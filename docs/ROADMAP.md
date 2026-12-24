@@ -53,7 +53,7 @@ Each phase ends at a gate.
 | Issue | Work |
 |---|---|
 | #22, #32 | protocol and arena |
-| #20 | observation view: `Policy` is handed a `PlayerView`, so the boundary is in the types (`catan-obs`, merged in #36) |
+| #20 | observation view: `Policy` is handed a `PlayerView`, so the boundary is in the types; `catan-obs` builds on it |
 | #29 | random boards, no adjacent 6 and 8, the 12 board symmetries (merged in #34) |
 | #26 | opponent ladder: random, weighted, value function, alpha-beta |
 

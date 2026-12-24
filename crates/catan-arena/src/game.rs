@@ -255,7 +255,7 @@ pub fn play<P: Policy>(
                     0
                 } else {
                     let start = std::time::Instant::now();
-                    let view = PlayerView::new(&table.state, table.state.current);
+                    let view = PlayerView::to_act(&table.state);
                     let k = policy.choose(view, board, &la, choices);
                     record.timing[seat as usize].add(start.elapsed());
                     k
@@ -375,7 +375,7 @@ mod tests {
         let mut policy = BuiltinKind::Random.build(1);
         while s.phase != Phase::Main {
             let la = rules::generate(&s);
-            let view = PlayerView::new(&s, s.current);
+            let view = PlayerView::to_act(&s);
             let k = policy.choose(view, &board, &la, la.count());
             rules::apply(&mut s, &board, la.select(k));
         }
@@ -412,7 +412,7 @@ mod tests {
                     break;
                 }
                 let la = rules::generate(&s);
-                let view = PlayerView::new(&s, s.current);
+                let view = PlayerView::to_act(&s);
                 let action = la.select(policy.choose(view, &board, &la, la.count()));
                 if action.kind() == K_ROLL {
                     let mut engine = s;
@@ -445,7 +445,7 @@ mod tests {
             let mut rolls = Vec::new();
             while rolls.len() < 40 {
                 let la = rules::generate(&table.state);
-                let view = PlayerView::new(&table.state, table.state.current);
+                let view = PlayerView::to_act(&table.state);
                 let k = policy.choose(view, &board, &la, la.count());
                 let action = la.select(k);
                 table.apply(action);

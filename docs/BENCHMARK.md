@@ -38,8 +38,13 @@ read opponents' cards, the deck, or future dice.
 - **External agents** with `needs: truth` see every hand. Their results are
   *open hand*: the report says so, and each `--out` line has an `open_hand`
   flag per seat.
-- **In-process policies** are handed a `PlayerView`, which holds exactly this,
-  so they cannot be open hand. **No open-hand result enters a track**.
+- **In-process policies** are handed a `PlayerView`: the public state and their
+  own cards, with no path to the rest. They are not handed the event log, so
+  what they can count is what successive views show. The view keeps an honest
+  policy from reading what it should not; it is no sandbox for hostile code,
+  which shares the referee's process and could, for one, work the game seed
+  back out of its own. A policy that gets at hidden cards by any route is *open
+  hand*, and **no open-hand result enters a track**.
 
 ## The comparison
 

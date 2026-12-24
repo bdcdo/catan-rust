@@ -27,7 +27,7 @@ fn observing_a_game_does_not_change_it_and_the_log_is_true() {
         let mut log = Vec::new();
         while plain.phase != Phase::GameOver {
             let legal = rules::generate(&plain);
-            let view = PlayerView::new(&plain, plain.current);
+            let view = PlayerView::to_act(&plain);
             let a = legal.select(policy.choose(view, &board, &legal, legal.count()));
             let before = plain;
             log.clear();

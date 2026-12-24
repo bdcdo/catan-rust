@@ -21,7 +21,7 @@ pub fn positions(games: u64, stride: usize) -> Vec<(Board, GameState)> {
                     out.push((board.clone(), s));
                 }
                 decisions += 1;
-                k = policy.choose(PlayerView::new(&s, s.current), &board, &la, n);
+                k = policy.choose(PlayerView::to_act(&s), &board, &la, n);
             }
             rules::apply(&mut s, &board, la.select(k));
         }

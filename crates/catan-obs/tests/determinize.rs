@@ -26,7 +26,7 @@ fn play_out(mut s: GameState, board: &Board, seed: u64) {
             "a sampled world stalled in {:?}",
             s.phase
         );
-        let view = PlayerView::new(&s, s.current);
+        let view = PlayerView::to_act(&s);
         let k = policy.choose(view, board, &legal, legal.count());
         rules::apply(&mut s, board, legal.select(k));
         assert_valid(&s, board);

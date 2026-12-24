@@ -20,7 +20,7 @@ fn midgame(board: &Board) -> GameState {
             return s;
         }
         let k = if n > 1 {
-            policy.choose(PlayerView::new(&s, s.current), board, &la, n)
+            policy.choose(PlayerView::to_act(&s), board, &la, n)
         } else {
             0
         };

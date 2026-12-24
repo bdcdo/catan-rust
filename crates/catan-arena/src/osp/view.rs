@@ -329,7 +329,7 @@ mod tests {
                     assert_eq!(deck(&r), deck(&s));
                 }
                 let la = catan_core::rules::generate(&s);
-                let k = policy.choose(PlayerView::new(&s, s.current), &board, &la, la.count());
+                let k = policy.choose(PlayerView::to_act(&s), &board, &la, la.count());
                 table.apply(la.select(k));
             }
         }
@@ -381,7 +381,7 @@ mod tests {
                     changed += u32::from(encode(&table, None) != encode(&other, None));
                 }
                 let la = catan_core::rules::generate(&s);
-                let k = policy.choose(PlayerView::new(&s, s.current), &board, &la, la.count());
+                let k = policy.choose(PlayerView::to_act(&s), &board, &la, la.count());
                 table.apply(la.select(k));
                 actions += 1;
             }

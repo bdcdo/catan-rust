@@ -343,7 +343,7 @@ pub fn choose<P: Policy>(
         let k = if n == 1 {
             0
         } else {
-            policy.choose(PlayerView::new(&state, state.current), board, &la, n)
+            policy.choose(PlayerView::to_act(&state), board, &la, n)
         };
         let picked = la.select(k);
         remaining.retain(|c| c.next(depth, &taken).any(|a| a == picked));
@@ -407,7 +407,7 @@ mod tests {
                 assert!(at < moves.len());
                 // Move the game on with the engine's own policy.
                 let la = rules::generate(&table.state);
-                let view = PlayerView::new(&table.state, table.state.current);
+                let view = PlayerView::to_act(&table.state);
                 let k = policy.choose(view, &board, &la, la.count());
                 table.apply(la.select(k));
                 while matches!(

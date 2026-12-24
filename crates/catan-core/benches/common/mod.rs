@@ -68,7 +68,7 @@ impl Corpus {
                 }
             }
 
-            let k = policies.choose(PlayerView::new(&s, s.current), &board, &la, n);
+            let k = policies.choose(PlayerView::to_act(&s), &board, &la, n);
             rules::apply(&mut s, &board, la.select(k));
             actions += 1;
         }

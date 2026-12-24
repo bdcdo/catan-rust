@@ -49,7 +49,7 @@ impl Game {
             return None;
         }
         let legal = rules::generate(&self.state);
-        let view = PlayerView::new(&self.state, self.state.current);
+        let view = PlayerView::to_act(&self.state);
         let k = self.policy.choose(view, &self.board, &legal, legal.count());
         let a = legal.select(k);
         self.events.clear();

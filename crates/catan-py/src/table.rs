@@ -268,7 +268,7 @@ impl Table {
             } else {
                 decide(
                     &self.seats[seat],
-                    PlayerView::new(&self.state, seat as u8),
+                    PlayerView::to_act(&self.state),
                     &self.board,
                     &la,
                     self.trackers[seat].as_ref(),
@@ -505,7 +505,11 @@ mod tests {
             while real.advance(&settings, None) && decisions < 1200 {
                 decisions += 1;
                 if decisions % 17 == 0 {
-                    let other = reshuffled(&real, &mut random);
+                    // Other generators too: a search that drew on the table's
+                    // own would answer differently here.
+                    let mut other = reshuffled(&real, &mut random);
+                    other.random = RandomPolicy::seats(!game);
+                    other.rng = 0;
                     positions += 1;
                     changed += usize::from(
                         other.state.players.map(|p| (p.hand, p.devs))
