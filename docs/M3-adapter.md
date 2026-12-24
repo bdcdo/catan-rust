@@ -166,10 +166,9 @@ rather than the four Catanatron uses, because only one seat discards at a time
 and nothing moves another seat's hand between the roll and their turn — so each
 seat's count is exact when it is taken on entry.
 
-**Known divergence, deliberately kept:** we scan seats from the turn owner, they
-scan from seat index 0 (`apply_action.py:272`, `:326`). The set of cards that
-leave is the same; the order the seats are asked in is not. #5 must sort by seat
-before comparing, or compare only at the end of the discard phase.
+**Order: the same as theirs.** Seats discard from seat index 0 upwards, whoever
+is on turn (`apply_action.py:272`, `:326`), which is also the Open Seat
+Protocol's order.
 
 ### 6. Maritime trade: every rate the player holds, not just the best.
 

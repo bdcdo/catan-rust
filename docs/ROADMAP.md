@@ -92,13 +92,3 @@ there is a frozen reference that an outside contributor can reproduce.
 #5, #6, #25 (differential replay against Catanatron and human games), #12
 (CMA-ES), #14, #21, #23, #24 (profiling, fuzzing, cross-engine throughput, a
 record of negative results).
-
-## Known gaps
-
-Found while building the arena; each belongs in `catan-core`.
-
-- **Dice.** The roll's two faces are not exposed, and dice share a generator with
-  steals and development cards. The arena rolls its own stream and repeats the
-  three lines of `apply` that resolve a roll, held to the engine by a test.
-- **Discard order** starts at the player on turn; the Open Seat Protocol starts
-  at the lowest seat.

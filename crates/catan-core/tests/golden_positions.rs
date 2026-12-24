@@ -15,13 +15,11 @@ use catan_core::state::{GameState, N_PLAYERS, NO_HOLDER, Phase, flags};
 use catan_core::topology::*;
 use common::*;
 
-/// A state where the turn owner has just thrown the dice on turn 8 — what
-/// [`rules::begin_seven`] is entitled to assume.
-fn after_the_roll() -> (Board, GameState) {
+/// A state where the turn owner is about to throw the dice on turn 8.
+fn at_the_roll() -> (Board, GameState) {
     let (b, mut s) = fresh();
     s.turn = 8;
     s.phase = Phase::Roll;
-    s.turn_flags = flags::ROLLED;
     s.current = s.owner();
     (b, s)
 }
@@ -287,7 +285,8 @@ fn the_worse_rate_is_not_dominated() {
         rules::robber::owes_discard(&cheap, 0),
         "eight is over the limit"
     );
-    rules::begin_seven(&mut cheap);
+    cheap.phase = Phase::Roll;
+    rules::resolve_roll(&mut cheap, &b, 7);
     assert_eq!(cheap.discard_owed, 4, "and the debt is four cards");
 
     // The worse rate: two cards worse on the exchange, and it walks away.
@@ -372,11 +371,11 @@ fn g11_a_seven_with_no_large_hands_goes_straight_to_the_robber() {
 
 #[test]
 fn g4_discarding_cycles_through_every_over_full_hand() {
-    let (b, mut s) = after_the_roll();
+    let (b, mut s) = at_the_roll();
     deal(&mut s, 0, [9, 0, 0, 0, 0]);
     deal(&mut s, 2, [0, 0, 8, 0, 0]);
 
-    rules::begin_seven(&mut s);
+    rules::resolve_roll(&mut s, &b, 7);
     assert_eq!(s.phase, Phase::Discard);
     assert_eq!(s.current, 0);
     assert_eq!(s.discard_owed, 4, "nine cards means giving up four");
@@ -409,10 +408,10 @@ fn g4_discarding_cycles_through_every_over_full_hand() {
 fn a_discard_is_a_real_choice_when_more_than_one_resource_is_held() {
     // The whole point of the per-card model: the player picks, and the picks
     // are independent. Two seats, same hand, different cards given up.
-    let (b, mut s) = after_the_roll();
+    let (b, mut s) = at_the_roll();
     deal(&mut s, 0, [4, 4, 0, 0, 0]);
 
-    rules::begin_seven(&mut s);
+    rules::resolve_roll(&mut s, &b, 7);
     assert_eq!(s.discard_owed, 4);
     let la = legal(&s);
     assert_eq!(la.count(), 2, "wood or brick, and it is the player's call");
@@ -430,10 +429,10 @@ fn a_discard_is_a_real_choice_when_more_than_one_resource_is_held() {
 
 #[test]
 fn a_discard_offers_only_resources_actually_held() {
-    let (_b, mut s) = after_the_roll();
+    let (b, mut s) = at_the_roll();
     deal(&mut s, 0, [8, 0, 0, 0, 2]);
 
-    rules::begin_seven(&mut s);
+    rules::resolve_roll(&mut s, &b, 7);
     assert_eq!(s.discard_owed, 5, "ten cards means giving up five");
     let la = legal(&s);
     assert_eq!(la.count(), 2);
@@ -451,13 +450,13 @@ fn a_discard_offers_only_resources_actually_held() {
 fn g27_a_hand_of_fifteen_discards_seven_once_and_is_not_asked_again() {
     // The rule is floor(n / 2), taken once. Fifteen cards therefore leave
     // eight, legitimately still over the limit. Asking again — which is what a
-    // scan anchored on the turn owner does — would take four more and leave
+    // scan from the first seat does — would take four more and leave
     // four, giving up eleven of fifteen.
-    let (b, mut s) = after_the_roll();
+    let (b, mut s) = at_the_roll();
     deal(&mut s, 0, [3, 3, 3, 3, 3]);
     deal(&mut s, 2, [0, 0, 9, 0, 0]);
 
-    rules::begin_seven(&mut s);
+    rules::resolve_roll(&mut s, &b, 7);
     assert_eq!(s.current, 0);
     assert_eq!(s.discard_owed, 7, "fifteen cards means giving up seven");
     assert_eq!(legal(&s).count(), 5, "every resource is a candidate");

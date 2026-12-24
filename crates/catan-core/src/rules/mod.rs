@@ -117,10 +117,10 @@ fn generate_inner(s: &GameState) -> LegalActions {
             //
             // The debt gate is not redundant with the phase. `apply` decrements
             // `discard_owed` and only leaves the phase at zero, so the two agree
-            // on every reachable state -- but `begin_seven` is public precisely
-            // so replay can build `Phase::Discard` from outside, and a state that
-            // arrives here with a debt of zero would otherwise be handed a legal
-            // discard and wrap the counter to 255 in release. Generating nothing
+            // on every state the engine reaches -- but the fields are public, so
+            // a state can be built by hand (a view decoded from a referee, say),
+            // and one that arrives here with a debt of zero would otherwise be
+            // handed a legal discard and wrap the counter to 255 in release. Generating nothing
             // instead turns that into `sim`'s "no legal action" assertion, which
             // names the problem.
             if s.discard_owed > 0 {
@@ -387,14 +387,8 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
 
         Phase::Roll => match a.kind() {
             K_ROLL => {
-                s.turn_flags |= flags::ROLLED;
-                let roll = s.roll_dice();
-                if roll == 7 {
-                    begin_seven(s);
-                } else {
-                    production::distribute(s, board, roll);
-                    s.phase = Phase::Main;
-                }
+                let sum = s.roll_dice();
+                resolve_roll(s, board, sum);
             }
             k if play_dev_card(s, p, k) => {}
             k => illegal(k, Phase::Roll),
@@ -409,9 +403,9 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
             s.bank[r] += 1;
             s.discard_owed -= 1;
             if s.discard_owed == 0 {
-                // After `p`, not from the owner: `p` may still be over the limit
-                // having given up exactly what the rules ask for, and an
-                // owner-anchored scan would pick them again.
+                // After `p`, not from seat 0: `p` may still be over the limit
+                // having given up exactly what the rules ask for, and a scan
+                // from the start would pick them again.
                 match robber::next_discarder_after(s, p as u8) {
                     Some(q) => {
                         s.current = q;
@@ -632,21 +626,33 @@ fn play_knight(s: &mut GameState, p: usize) {
     s.phase = Phase::MoveRobber;
 }
 
+/// Resolve a roll of the dice whose sum is `sum`: everything [`apply`] does for
+/// `K_ROLL` except throwing them.
+///
+/// For a caller that brings its own dice, such as a referee or a replay of
+/// another engine's game. The state's generator is left where it was.
+///
+/// # Panics
+///
+/// Outside `Phase::Roll`, or if two dice cannot show `sum`. Both come from
+/// outside the engine, so they are checked in release builds too.
+#[inline]
+pub fn resolve_roll(s: &mut GameState, board: &Board, sum: u8) {
+    assert!(s.phase == Phase::Roll, "rolled outside the roll phase");
+    assert!((2..=12).contains(&sum), "two dice cannot show {sum}");
+    s.turn_flags |= flags::ROLLED;
+    if sum == 7 {
+        begin_seven(s);
+    } else {
+        production::distribute(s, board, sum);
+        s.phase = Phase::Main;
+    }
+}
+
 /// Open the seven: hand the first over-full seat the discard, or go straight to
-/// the robber if nobody is over the limit.
-///
-/// Public because it is the only honest way to build a `Phase::Discard` state
-/// from outside — the phase carries `discard_owed`, and a fixture that sets the
-/// phase without it is a state the engine cannot reach. The replay harness at M3
-/// needs the same entry point, since it injects Catanatron's dice rather than
-/// rolling its own.
-///
-/// Being that entry point means stating what it is entitled to assume, or the
-/// unreachable state just moves: the dice are thrown, the turn is past setup, and
-/// control is with the turn owner. A seven opened out of `SetupSettlement` with
-/// `turn_flags` at zero is exactly as unreachable as a `Phase::Discard` whose
-/// `discard_owed` was written by hand.
-pub fn begin_seven(s: &mut GameState) {
+/// the robber if nobody is over the limit. [`resolve_roll`] is the way in from
+/// outside.
+fn begin_seven(s: &mut GameState) {
     debug_assert!(
         s.turn_flags & flags::ROLLED != 0,
         "the seven opens after the dice, not before"
