@@ -76,6 +76,7 @@ name = "catan-nn"
 version = "0.1.0"
 dependencies = [
  "catan-core",
+ "criterion",
 ]
 
 [[package]]

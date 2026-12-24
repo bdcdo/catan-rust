@@ -451,3 +451,71 @@ Two other levers are untouched and worth naming: profile-guided optimisation,
 which is the usual next ~10% on a workload this branchy, and running games
 across cores — `play_many` is single-threaded because the M2 gate is defined on
 one core, not because anything in the engine resists it.
+
+## The networks on the CPU
+
+`catan-nn`'s forward pass, measured on a fourth machine and on a laptop, so none
+of it compares with the engine figures above.
+
+- **box D**: a cloud VM, AMD EPYC (family 26, Zen 5), 4 vCPUs, AVX-512.
+- **A18 Pro**: Apple Silicon, NEON only. The build was cross-compiled on box D.
+
+One forward pass on one core, in µs. Before and after interleaved in one
+process, best of 30 rounds, over 32 observations from real games (82% zeros),
+random weights:
+
+| box D | before | after, no AVX | after, AVX2 | after, AVX-512 |
+|---|---:|---:|---:|---:|
+| GNN 64x6 | 856 | 409 | 195 | **142** |
+| GNN 72x6 | 1066 | 570 | 281 | **215** |
+| MLP 256x2 | 38.7 | 26.0 | 19.6 | **17.3** |
+
+| A18 Pro | before | after |
+|---|---:|---:|
+| GNN 64x6 | 1066 | **350** |
+| GNN 72x6 | 1582 | **553** |
+| MLP 256x2 | 51.1 | **17.9** |
+
+A 64x6 pass is 12.3 M multiply-adds. What the change does, and nothing else:
+all the nodes of a type are one matrix, so a pass over a layer's weights serves
+4 or 8 rows; the global embedding, which every node of a layer receives, is
+multiplied once per layer; and the sums of `LayerNorm` run as 16 partial sums.
+
+`VecEnv` with three checkpoint opponents, agent decisions/s inside `step()`,
+`python crates/catan-py/bench.py` on box D, three alternating rounds:
+
+| opponents | before | after |
+|---|---:|---:|
+| GNN 64x6 | 1.10 k to 1.12 k | 5.8 k to 6.1 k |
+| MLP 256x2 | 21 k to 24 k | 38 k to 45 k |
+
+`cargo bench -p catan-nn` times a single pass.
+
+### Measured and not adopted
+
+**FMA.** On box D it moves the whole pass by at most 2% (195 against 197 µs with
+AVX2, 142 against 140 µs with AVX-512). On the A18 Pro a hand-written NEON
+kernel goes from 31 to 58 GMAC/s with it, so there it is worth having; it is not
+used because the outputs are now the same bits on x86-64 and AArch64, which
+fusing only on ARM would end.
+
+**A library.** The matrix product alone, GMAC/s on box D, one core. Both crates
+choose FMA or AVX-512 at run time, so their results depend on the CPU. The "own"
+columns are the intrinsics prototype of the kernel, with the same weight layout.
+
+| rows x inputs x outputs | own, AVX2 | own, AVX-512 | `matrixmultiply` 0.3 | `gemm` 0.19 |
+|---|---:|---:|---:|---:|
+| 54 x 256 x 64 | 73 | 94 to 102 | 75 | 67 |
+| 72 x 192 x 64 | 73 | 95 to 100 | 68 | 69 |
+| 19 x 192 x 64 | 72 | 95 | 50 | 60 |
+| 1 x 256 x 64 | 55 | 64 | 4.7 | 20 |
+
+**Batching positions.** Not implemented. Inside the network the kernel already
+runs at about the speed it has in isolation, so node matrices have nothing to
+gain from more rows. The work done one row at a time (the global node and the
+heads) is under 2% of the multiply-adds, and `VecEnv` already spreads positions
+over threads.
+
+**Quantisation.** Rounding the weights alone, leaving all arithmetic in `f32`,
+already misses the 1e-5 tolerance against PyTorch (random 64x6 weights, largest
+output difference): `f16` 5.3e-5, `bf16` 4.4e-4, `int8` 1.1e-3.
