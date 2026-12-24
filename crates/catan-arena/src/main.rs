@@ -7,9 +7,10 @@ use catan_arena::compare;
 use catan_arena::duel::{self, Config, Run, Summary};
 use catan_arena::game::{GameOptions, GameRecord};
 use catan_arena::osp::{self, AgentSession};
-use catan_arena::policy::{AgentSpec, BuiltinKind};
+use catan_arena::policy::AgentSpec;
 use catan_arena::runner::Settings;
 use catan_arena::sprt::{Sprt, Verdict, win_probability};
+use catan_bots::{BotSpec, Seated};
 use catan_core::PortLayout;
 
 const USAGE: &str = "usage: catan-arena <command> [options]
@@ -21,13 +22,13 @@ commands:
   agent   play as an Open Seat Agent on stdin/stdout
 
 duel and sprt:
-  --candidate AGENT   random | weighted | osp:<command>   (required)
+  --candidate AGENT   BOT | osp:<command>                 (required)
   --baseline AGENT    fills the other three seats         (default random)
   --seed N            run seed                            (default 1)
   --ports LAYOUT      classic | shifted harbors           (default classic;
                       the benchmark protocol uses classic)
   --boards N          boards, four games each  (duel: 250; sprt: at most 20000)
-  --threads N         default: all cores, or 1 with an osp: agent
+  --threads N         default: all cores, or 1 with an osp: agent or time_ms
   --turn-limit N      player turns before a draw          (default 1000)
   --decide-ms N       time per decision of an osp: agent  (default 10000)
   --out FILE          one JSON line per game
@@ -39,7 +40,16 @@ sprt:
   --elo0 X --elo1 X   hypotheses                          (default 0 and 30)
   --alpha X --beta X  error rates                         (default 0.05)
 agent:
-  --policy NAME       random | weighted                   (default weighted)
+  --policy BOT        the bot that plays                  (default weighted)
+
+BOT is a bot of catan-bots, optionally with its search budget after a colon,
+as in mcts:iterations=200,c_puct=0.5:
+  first | random | weighted | value
+  alphabeta           depth=N or time_ms=N
+  turn                top_k=N, max_depth=N, node_budget=N, worlds=N
+  mcts                iterations=N or time_ms=N, c_puct=X
+time_ms is wall-clock per decision: the same seed then need not give the same
+games.
 
 osp:<command> runs through sh. In a chain, write exec before the agent.
 
@@ -176,7 +186,8 @@ fn cmd_match(args: &[String], sequential: bool) -> Result<ExitCode, String> {
 
 fn settings(flags: &Flags, agents: &[&AgentSpec], boards: u64) -> Result<Settings, String> {
     // Agents sharing cores distort each other's time budgets.
-    let cores = if agents.iter().any(|a| matches!(a, AgentSpec::Osp(_))) {
+    let timed = |a: &&AgentSpec| matches!(a, AgentSpec::Osp(_)) || a.wall_clock();
+    let cores = if agents.iter().any(timed) {
         1
     } else {
         std::thread::available_parallelism().map_or(1, |n| n.get())
@@ -259,6 +270,7 @@ fn cmd_compare(args: &[String]) -> Result<ExitCode, String> {
         config.settings.seed, s.boards, s.games, s.truncated
     );
     warn_ports(config.settings.ports);
+    warn_wall_clock(&config.players);
     warn_open_hand(boards.iter().flat_map(|b| &b.games));
     println!("intervals are 95%, resampling boards; differences are against player A");
     for ((name, player), label) in config.players.iter().zip(&s.players).zip("ABCD".chars()) {
@@ -300,6 +312,12 @@ fn warn_ports(ports: PortLayout) {
     }
 }
 
+fn warn_wall_clock<'a>(agents: impl IntoIterator<Item = &'a AgentSpec>) {
+    if agents.into_iter().any(AgentSpec::wall_clock) {
+        println!("WALL CLOCK: a bot searches against time_ms; this seed need not replay these games");
+    }
+}
+
 fn warn_open_hand<'a>(mut games: impl Iterator<Item = &'a GameRecord>) {
     if games.any(|g| g.open_hand.contains(&true)) {
         println!("OPEN HAND: an agent was shown every hand; no track takes this result");
@@ -319,6 +337,7 @@ fn report(config: &Config, run: &Run, sprt: Option<Sprt>) -> Result<(), String> 
         s.dropped_boards, s.forfeits, s.truncated
     );
     warn_ports(config.settings.ports);
+    warn_wall_clock([&config.candidate, &config.baseline]);
     warn_open_hand(run.boards.iter().flat_map(|b| &b.games));
     println!("win rate      {}   (even is 25.0%)", percent(s.win_rate));
     println!(
@@ -386,9 +405,13 @@ fn report(config: &Config, run: &Run, sprt: Option<Sprt>) -> Result<(), String> 
 fn cmd_agent(args: &[String]) -> Result<ExitCode, String> {
     let flags = Flags::parse(args, &["--policy"])?;
     let name = flags.get("--policy").unwrap_or("weighted");
-    let kind = BuiltinKind::parse(name)
-        .ok_or_else(|| format!("unknown policy {name:?}: random, weighted"))?;
-    let mut session = AgentSession::new(format!("catan-rust-{name}"), move |seed| kind.build(seed));
+    let spec: BotSpec = name.parse()?;
+    if spec.wall_clock() {
+        eprintln!("{name} searches against a clock: a seed need not replay its games");
+    }
+    let mut session = AgentSession::new(format!("catan-rust-{name}"), move |seed| {
+        Seated(spec.build(seed))
+    });
     osp::serve(
         &mut session,
         std::io::stdin().lock(),

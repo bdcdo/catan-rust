@@ -241,9 +241,9 @@ pub fn game_lines(config: &Config, board: &BoardResult) -> Vec<Value> {
 
 /// A run with built-in players only, for the tests.
 #[cfg(test)]
-fn builtin(players: [crate::policy::BuiltinKind; N_PLAYERS], boards: u64) -> Summary {
+fn builtin(players: [catan_bots::bot::Kind; N_PLAYERS], boards: u64) -> Summary {
     let config = Config {
-        players: players.map(AgentSpec::Builtin),
+        players: players.map(AgentSpec::from),
         settings: Settings {
             seed: 11,
             boards,
@@ -259,7 +259,7 @@ fn builtin(players: [crate::policy::BuiltinKind; N_PLAYERS], boards: u64) -> Sum
 mod tests {
     use super::*;
     use crate::game::SeatFailure;
-    use crate::policy::BuiltinKind::{Random, Weighted};
+    use catan_bots::bot::Kind::{Random, Weighted};
 
     #[test]
     fn the_orders_are_the_24_permutations() {

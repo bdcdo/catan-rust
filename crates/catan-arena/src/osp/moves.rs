@@ -362,7 +362,8 @@ mod tests {
     use super::*;
     use crate::board::benchmark_board;
     use crate::game::Table;
-    use crate::policy::{BuiltinKind, WeightedRandom};
+    use catan_bots::Seated;
+    use catan_bots::bot::Kind;
     use catan_core::rules;
 
     /// Walk real games: every listed move is made of legal actions, its encoding
@@ -374,11 +375,11 @@ mod tests {
             let board = benchmark_board(seed);
             let mut table = Table::new(seed, &board);
             let mut policy = if seed % 2 == 0 {
-                BuiltinKind::Random.build(seed)
+                Seated(Kind::Random.build(seed))
             } else {
-                BuiltinKind::Weighted.build(seed)
+                Seated(Kind::Weighted.build(seed))
             };
-            let mut picker = WeightedRandom::new(seed);
+            let mut picker = Seated(Kind::Weighted.build(seed));
             for _ in 0..1500 {
                 if table.state.phase == Phase::GameOver {
                     break;
@@ -456,7 +457,7 @@ mod tests {
             json!(["respond", {"accept": true}]),
             json!(["respond", {"accept": false}]),
         ];
-        let mut policy = WeightedRandom::new(1);
+        let mut policy = Seated(Kind::Weighted.build(1));
         assert_eq!(choose(&mut policy, &state, &board, &legal), Some(1));
         assert_eq!(choose(&mut policy, &state, &board, &[]), None);
     }

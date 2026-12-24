@@ -648,7 +648,9 @@ pub(crate) mod loopback {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use crate::policy::{Builtin, BuiltinKind};
+    use crate::policy::Builtin;
+    use catan_bots::Seated;
+    use catan_bots::bot::Kind;
 
     pub struct Loopback {
         pub(super) session: AgentSession<Builtin, fn(u64) -> Builtin>,
@@ -663,7 +665,7 @@ pub(crate) mod loopback {
     impl Loopback {
         pub fn new() -> Loopback {
             Loopback {
-                session: AgentSession::new("loopback", |seed| BuiltinKind::Weighted.build(seed)),
+                session: AgentSession::new("loopback", |seed| Seated(Kind::Weighted.build(seed))),
                 queue: VecDeque::new(),
                 seen: Arc::default(),
                 tamper: Some,
@@ -698,7 +700,9 @@ mod tests {
     use super::*;
     use crate::board::benchmark_board;
     use crate::game::play;
-    use crate::policy::{Builtin, BuiltinKind};
+    use crate::policy::Builtin;
+    use catan_bots::Seated;
+    use catan_bots::bot::Kind;
 
     fn table_of(mut make: impl FnMut() -> Loopback) -> [Player<Builtin>; N_PLAYERS] {
         std::array::from_fn(|_| Player::Remote(Box::new(Remote::connect(Box::new(make())))))
@@ -906,7 +910,7 @@ mod tests {
 
     #[test]
     fn a_line_that_is_not_json_is_answered_with_a_failure() {
-        let mut session = AgentSession::new("t", |seed| BuiltinKind::Random.build(seed));
+        let mut session = AgentSession::new("t", |seed| Seated(Kind::Random.build(seed)));
         let input = b"not json\n\n{\"type\":\"handshake\",\"protocol\":\"osp\",\"version\":2}\n";
         let mut out = Vec::new();
         serve(&mut session, &input[..], &mut out).unwrap();

@@ -12,6 +12,7 @@ use crate::board::benchmark_board;
 use crate::game::{self, GameOptions, GameRecord, Player};
 use crate::osp::{ProcessChannel, Remote};
 use crate::policy::{AgentSpec, Builtin};
+use catan_bots::Seated;
 use crate::seed::{Stream, derive};
 
 #[derive(Clone, Copy, Debug)]
@@ -35,7 +36,7 @@ impl Settings {
 /// The seat a built-in name or an `osp:` command stands for.
 pub fn player(spec: &AgentSpec, seed: u64) -> Result<Player<Builtin>, String> {
     match spec {
-        AgentSpec::Builtin(kind) => Ok(Player::Local(kind.build(seed))),
+        AgentSpec::Bot { spec, .. } => Ok(Player::Local(Seated(spec.build(seed)))),
         AgentSpec::Osp(command) => {
             let channel = ProcessChannel::spawn(command)
                 .map_err(|e| format!("cannot start {command:?}: {e}"))?;

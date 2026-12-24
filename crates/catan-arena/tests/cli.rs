@@ -37,6 +37,41 @@ fn external_agents_play_under_the_arena() {
     );
 }
 
+/// The searches as agents: their states are rebuilt from what the protocol
+/// says, and they pick from the moves it lists.
+#[test]
+fn every_bot_plays_as_an_external_agent() {
+    for bot in [
+        "first",
+        "random",
+        "value",
+        "alphabeta:depth=1",
+        "turn:node_budget=20,worlds=1",
+        "mcts:iterations=16",
+    ] {
+        let agent = format!("osp:'{BIN}' agent --policy {bot}");
+        let (out, text) = arena(&["duel", "--candidate", &agent, "--boards", "1"]);
+        assert!(
+            out.status.success(),
+            "{bot}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            text.contains("dropped boards 0, candidate forfeits 0"),
+            "{bot}: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_run_against_a_clock_says_so() {
+    let duel = ["duel", "--boards", "1", "--candidate"];
+    let (_, text) = arena(&[&duel[..], &["mcts:time_ms=1"]].concat());
+    assert!(text.contains("WALL CLOCK"), "{text}");
+    let (_, text) = arena(&[&duel[..], &["mcts:iterations=8"]].concat());
+    assert!(!text.contains("WALL CLOCK"), "{text}");
+}
+
 #[test]
 fn a_candidate_that_exits_forfeits() {
     let (out, text) = arena(&["duel", "--candidate", "osp:true", "--boards", "1"]);
@@ -123,6 +158,7 @@ fn mistyped_options_are_refused() {
         &["duel", "--candidat", "random"][..],
         &["duel"],
         &["duel", "--candidate", "nobody"],
+        &["duel", "--candidate", "mcts:depth=2"],
         &["duel", "--candidate", "random", "--ports", "modern"],
         &["duel", "--candidate", "random", "--elo1", "5"],
         &["sprt", "--candidate", "random", "--elo1", "-5"],
