@@ -314,7 +314,9 @@ fn warn_ports(ports: PortLayout) {
 
 fn warn_wall_clock<'a>(agents: impl IntoIterator<Item = &'a AgentSpec>) {
     if agents.into_iter().any(AgentSpec::wall_clock) {
-        println!("WALL CLOCK: a bot searches against time_ms; this seed need not replay these games");
+        println!(
+            "WALL CLOCK: a bot searches against time_ms; this seed need not replay these games"
+        );
     }
 }
 

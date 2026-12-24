@@ -1,11 +1,10 @@
 //! How a seat is named on the command line, and the bots that sit in one.
 
-use catan_bots::bot::Kind;
 use catan_bots::{AnyBot, BotSpec, Seated};
 
 /// A `catan-bots` bot in a seat. It is handed the seat's `PlayerView` and no
 /// event log, so it does not count cards.
-pub type Builtin = Seated<AnyBot>;
+pub type SeatedBot = Seated<AnyBot>;
 
 /// Who sits in a seat: a `catan-bots` bot, as [`BotSpec`] reads it, or
 /// `osp:<command>`.
@@ -27,13 +26,9 @@ impl AgentSpec {
             }
             return Ok(AgentSpec::Osp(command.to_string()));
         }
-        let spec = text.parse().map_err(|error| {
-            let name = text.split_once(':').map_or(text, |(name, _)| name);
-            match Kind::parse(name) {
-                Some(_) => error,
-                None => format!("{error}, or osp:<command>"),
-            }
-        })?;
+        let spec = text
+            .parse()
+            .map_err(|e| format!("{e} (a seat is a bot or osp:<command>)"))?;
         Ok(AgentSpec::Bot {
             text: text.to_string(),
             spec,
@@ -44,16 +39,6 @@ impl AgentSpec {
     /// give the same game.
     pub fn wall_clock(&self) -> bool {
         matches!(self, AgentSpec::Bot { spec, .. } if spec.wall_clock())
-    }
-}
-
-impl From<Kind> for AgentSpec {
-    /// The bot with its default settings.
-    fn from(kind: Kind) -> AgentSpec {
-        AgentSpec::Bot {
-            text: kind.name().to_string(),
-            spec: kind.into(),
-        }
     }
 }
 
@@ -71,9 +56,11 @@ mod tests {
     use super::*;
     use crate::board::benchmark_board;
     use crate::game::legal;
+    use catan_bots::bot::Kind;
+    use catan_bots::{Determinizer, FromView};
     use catan_core::policy::{Policy, RandomPolicy};
     use catan_core::{GameState, Phase, PlayerView, rules};
-    use catan_obs::{BeliefTracker, ObserverView};
+    use catan_obs::ObserverView;
 
     /// The gate of issue #20 for every bot the arena can seat, with the searches
     /// cut down to run in a test.
@@ -86,7 +73,9 @@ mod tests {
                 Kind::Mcts => ":iterations=32",
                 _ => "",
             };
-            AgentSpec::parse(&format!("{}{budget}", kind.name())).unwrap()
+            let text = format!("{}{budget}", kind.name());
+            let spec: BotSpec = text.parse().unwrap();
+            (text, spec)
         });
         let (mut positions, mut changed, mut rng) = (0, 0, 7);
         for seed in 0..8 {
@@ -101,22 +90,18 @@ mod tests {
                 let n = la.count();
                 let seen = ObserverView::of(&s, s.current);
                 if n > 1 && ply.is_multiple_of(13) {
-                    let other =
-                        BeliefTracker::from_view(&seen).determinize(&seen, &board, &mut rng);
+                    let other = FromView.sample(&seen, &board, &mut rng);
                     positions += 1;
                     changed += u32::from(
                         other.players.map(|p| (p.hand, p.devs))
                             != s.players.map(|p| (p.hand, p.devs)),
                     );
-                    for agent in &bots {
-                        let AgentSpec::Bot { spec, .. } = agent else {
-                            unreachable!("only bots are listed")
-                        };
+                    for (text, spec) in &bots {
                         let choose = |state| {
                             let view = PlayerView::new(state, s.current);
                             Seated(spec.build(seed)).choose(view, &board, &la, n)
                         };
-                        assert_eq!(choose(&s), choose(&other), "{agent}");
+                        assert_eq!(choose(&s), choose(&other), "{text}");
                     }
                 }
                 let k = driver.choose(PlayerView::to_act(&s), &board, &la, n);
@@ -137,8 +122,6 @@ mod tests {
         assert!(AgentSpec::parse("mcts:time_ms=1").unwrap().wall_clock());
         assert!(!AgentSpec::parse("mcts").unwrap().wall_clock());
         let unknown = AgentSpec::parse("nobody").unwrap_err();
-        assert!(unknown.contains("or osp:<command>"), "{unknown}");
-        let parameter = AgentSpec::parse("mcts:depth=2").unwrap_err();
-        assert!(!parameter.contains("osp:"), "{parameter}");
+        assert!(unknown.contains("osp:<command>"), "{unknown}");
     }
 }

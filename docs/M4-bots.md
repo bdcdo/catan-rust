@@ -16,7 +16,7 @@ either.
 |---|---|---|
 | `FirstBot` | the first legal action, for debugging | nothing |
 | `RandomBot` | uniform over the legal actions | nothing |
-| `WeightedRandomBot` | random, favouring builds | nothing |
+| `WeightedRandomBot` | random, with Catanatron's weights towards building | nothing |
 | `ValueFunctionBot` | one ply, greedy | `Score` |
 | `ExpectiAlphaBetaBot` | paranoid alpha-beta, depth 2, chance nodes | `Score` |
 | `TurnSearchBot` | rest of its own turn, pruned by priors | `Evaluator` |
@@ -28,6 +28,11 @@ searches.
 
 `ExpectiAlphaBetaBot` and `SoIsmctsBot` also take a time budget per decision in
 place of their fixed depth and iteration count.
+
+`BotSpec` names each bot, with its search budget (`mcts:iterations=200`), and
+`catan-arena` and `catan-py` seat bots from it. A bot chooses among the actions
+it is offered, which can be fewer than the rules allow (`tests/offered.rs`): the
+arena's referee rules some out.
 
 ## Hidden information
 
@@ -45,7 +50,8 @@ through `with_determinizer`. `Seated` does not feed one events, so no rung of th
 ladder counts cards.
 
 `tests/information.rs` changes rivals' cards, the deck and the dice behind an
-unchanged view and requires every bot to answer the same.
+unchanged view and requires every bot to answer the same. `catan-arena` asks the
+same of each bot through the seat it plays in.
 
 ## Agreement with Catanatron
 

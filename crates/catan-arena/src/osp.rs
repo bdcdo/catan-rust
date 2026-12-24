@@ -648,12 +648,12 @@ pub(crate) mod loopback {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use crate::policy::Builtin;
+    use crate::policy::SeatedBot;
     use catan_bots::Seated;
     use catan_bots::bot::Kind;
 
     pub struct Loopback {
-        pub(super) session: AgentSession<Builtin, fn(u64) -> Builtin>,
+        pub(super) session: AgentSession<SeatedBot, fn(u64) -> SeatedBot>,
         pub(super) queue: VecDeque<Value>,
         pub seen: Arc<Mutex<Vec<Value>>>,
         /// Rewrites each answer, to play a misbehaving agent.
@@ -700,11 +700,11 @@ mod tests {
     use super::*;
     use crate::board::benchmark_board;
     use crate::game::play;
-    use crate::policy::Builtin;
+    use crate::policy::SeatedBot;
     use catan_bots::Seated;
     use catan_bots::bot::Kind;
 
-    fn table_of(mut make: impl FnMut() -> Loopback) -> [Player<Builtin>; N_PLAYERS] {
+    fn table_of(mut make: impl FnMut() -> Loopback) -> [Player<SeatedBot>; N_PLAYERS] {
         std::array::from_fn(|_| Player::Remote(Box::new(Remote::connect(Box::new(make())))))
     }
 

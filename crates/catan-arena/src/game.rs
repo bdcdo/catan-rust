@@ -315,11 +315,11 @@ pub fn play<P: Policy>(
 mod tests {
     use super::*;
     use crate::board::benchmark_board;
-    use crate::policy::Builtin;
+    use crate::policy::SeatedBot;
     use catan_bots::Seated;
     use catan_bots::bot::Kind;
 
-    fn players(kind: Kind) -> [Player<Builtin>; N_PLAYERS] {
+    fn players(kind: Kind) -> [Player<SeatedBot>; N_PLAYERS] {
         std::array::from_fn(|i| Player::Local(Seated(kind.build(100 + i as u64))))
     }
 

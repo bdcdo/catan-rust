@@ -11,9 +11,9 @@ use catan_core::{Board, PortLayout};
 use crate::board::benchmark_board;
 use crate::game::{self, GameOptions, GameRecord, Player};
 use crate::osp::{ProcessChannel, Remote};
-use crate::policy::{AgentSpec, Builtin};
-use catan_bots::Seated;
+use crate::policy::{AgentSpec, SeatedBot};
 use crate::seed::{Stream, derive};
+use catan_bots::Seated;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
@@ -33,8 +33,8 @@ impl Settings {
     }
 }
 
-/// The seat a built-in name or an `osp:` command stands for.
-pub fn player(spec: &AgentSpec, seed: u64) -> Result<Player<Builtin>, String> {
+/// The seat a bot's name or an `osp:` command stands for.
+pub fn player(spec: &AgentSpec, seed: u64) -> Result<Player<SeatedBot>, String> {
     match spec {
         AgentSpec::Bot { spec, .. } => Ok(Player::Local(Seated(spec.build(seed)))),
         AgentSpec::Osp(command) => {

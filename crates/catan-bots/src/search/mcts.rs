@@ -266,20 +266,10 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
         path.clear();
         path.push(0);
         let mut at = 0u32;
-        loop {
-            if at != 0 {
-                resolve_discards_with(&mut s, |s, a| play(s, board, a, &mut counts));
-            }
-            if s.phase == Phase::GameOver || path.len() >= MAX_PATH {
-                break;
-            }
-            // At the root the choice is among what the caller offers, which may
-            // be less than the rules allow: a referee can rule an action out.
-            let la = if at == 0 {
-                *offered
-            } else {
-                rules::generate(&s)
-            };
+        // The actions where the walk stands: at the root, those the caller
+        // offers; below it, those the rules allow.
+        let mut la = *offered;
+        while s.phase != Phase::GameOver && path.len() < MAX_PATH {
             let actions = candidates(&s, &la);
             // A forced position is stepped through, not stopped at.
             let forced = actions.len() == 1;
@@ -296,12 +286,11 @@ impl<E: Evaluator, D: Determinizer> SoIsmctsBot<E, D> {
             path.push(at);
             // Chance is resolved by the world's own generator.
             play(&mut s, board, self.arena[at as usize].action, &mut counts);
+            resolve_discards_with(&mut s, |s, a| play(s, board, a, &mut counts));
+            la = rules::generate(&s);
         }
         let value = match &counts {
-            Some(counts) => {
-                let la = rules::generate(&s);
-                self.judge(at, &s, board, &la, counts)
-            }
+            Some(counts) => self.judge(at, &s, board, &la, counts),
             None => self.evaluator.value(&ObserverView::of(&s, observer), board),
         };
         for &i in path.iter() {

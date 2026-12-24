@@ -52,32 +52,25 @@ impl Search for RandomBot {
     }
 }
 
-/// Relative odds of each action, by kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ActionWeights(pub [u32; N_KINDS]);
-
-impl ActionWeights {
-    /// Catanatron's `WeightedRandomPlayer`: city 10000, settlement 1000,
-    /// development card 100, everything else 1.
-    pub const CATANATRON: ActionWeights = {
-        let mut w = [1; N_KINDS];
-        w[K_BUILD_CITY as usize] = 10_000;
-        w[K_BUILD_SETTLEMENT as usize] = 1_000;
-        w[K_BUY_DEV as usize] = 100;
-        ActionWeights(w)
-    };
-}
+/// Relative odds of each action, by kind, those of Catanatron's
+/// `WeightedRandomPlayer`: city 10000, settlement 1000, development card 100,
+/// everything else 1.
+const WEIGHTS: [u32; N_KINDS] = {
+    let mut w = [1; N_KINDS];
+    w[K_BUILD_CITY as usize] = 10_000;
+    w[K_BUILD_SETTLEMENT as usize] = 1_000;
+    w[K_BUY_DEV as usize] = 100;
+    w
+};
 
 #[derive(Clone, Debug)]
 pub struct WeightedRandomBot {
-    pub weights: ActionWeights,
     rng: u64,
 }
 
 impl WeightedRandomBot {
     pub fn new(seed: u64) -> WeightedRandomBot {
         WeightedRandomBot {
-            weights: ActionWeights::CATANATRON,
             rng: catan_core::rng::seed_state(seed),
         }
     }
@@ -85,12 +78,8 @@ impl WeightedRandomBot {
 
 impl Search for WeightedRandomBot {
     fn decide(&mut self, _view: &ObserverView, _board: &Board, la: &LegalActions) -> u32 {
-        let n = la.count();
-        let weight = |k| self.weights.0[la.select(k).kind() as usize];
-        let total: u32 = (0..n).map(weight).sum();
-        if total == 0 {
-            return catan_core::rng::below(&mut self.rng, n);
-        }
+        let weight = |k| WEIGHTS[la.select(k).kind() as usize];
+        let total: u32 = (0..la.count()).map(weight).sum();
         let mut pick = catan_core::rng::below(&mut self.rng, total);
         let mut k = 0;
         while pick >= weight(k) {

@@ -298,8 +298,8 @@ mod tests {
 
     fn config(candidate: Kind, boards: u64, threads: usize) -> Config {
         Config {
-            candidate: candidate.into(),
-            baseline: Kind::Random.into(),
+            candidate: AgentSpec::parse(candidate.name()).unwrap(),
+            baseline: AgentSpec::parse("random").unwrap(),
             settings: Settings {
                 seed: 11,
                 boards,
@@ -336,14 +336,8 @@ mod tests {
     #[test]
     fn a_stronger_agent_passes_the_sprt_and_threads_do_not_matter() {
         let sprt = Sprt::default();
-        let one = run(&config(Kind::Weighted, 400, 1), Some(sprt), |_| {
-            Ok(())
-        })
-        .unwrap();
-        let four = run(&config(Kind::Weighted, 400, 4), Some(sprt), |_| {
-            Ok(())
-        })
-        .unwrap();
+        let one = run(&config(Kind::Weighted, 400, 1), Some(sprt), |_| Ok(())).unwrap();
+        let four = run(&config(Kind::Weighted, 400, 4), Some(sprt), |_| Ok(())).unwrap();
         assert_eq!(one.verdict, Some(Verdict::AcceptH1));
         assert_eq!(one.tally, four.tally);
         assert_eq!(one.boards.len(), four.boards.len());
