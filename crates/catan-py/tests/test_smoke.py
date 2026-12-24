@@ -239,7 +239,9 @@ def test_ports_are_classic_unless_asked_otherwise(board):
 
 
 def test_ports_reach_simulate_batch():
-    players = ["value"] * 4
+    # Not "value": on the standard board it only builds where both layouts have
+    # the same harbor.
+    players = ["weighted"] * 4
     classic = catan_py.simulate_batch(players, 50, seed=4, board="standard")
     shifted = catan_py.simulate_batch(players, 50, seed=4, board="standard", ports="shifted")
     assert classic == catan_py.simulate_batch(players, 50, seed=4, board="standard", ports="classic")
