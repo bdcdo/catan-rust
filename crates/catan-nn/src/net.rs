@@ -11,7 +11,7 @@ use catan_core::topology::{
 };
 
 use crate::format::{Arch, Error, Header, invalid};
-use crate::layers::{Bias, Isa, LayerNorm, Linear, Params, relu};
+use crate::layers::{Isa, LayerNorm, Level, Linear, Panel, Params, relu};
 
 /// One position, already encoded. Row-major: `hex` is `[19, f_hex]`, and so on.
 #[derive(Clone, Copy)]
@@ -78,7 +78,7 @@ pub struct Scratch {
     /// The three means the global node receives, then the heads' hidden layer.
     pooled: Vec<f32>,
     /// A layer's bias with the inputs shared by all rows folded in.
-    bias: Bias,
+    bias: Vec<Panel>,
 }
 
 /// One embedding per hex, vertex, edge and for the whole game.
@@ -235,7 +235,7 @@ impl Gnn {
             (&self.embed_edge, obs.edge, &mut cur.e),
             (&self.embed_global, obs.global, &mut cur.g),
         ] {
-            lin.forward(isa, &[x], lin.bias(), y);
+            lin.forward(isa, &[x], y);
             relu(y);
         }
 
@@ -266,32 +266,25 @@ impl Gnn {
             // `g` is the last input of every node's update and the same for
             // all of them, so its share goes into the bias once per layer.
             let (lin, norm) = &block.vertex;
-            lin.fold(isa, &cur.g, bias);
-            lin.forward(
+            lin.forward_shared(
                 isa,
                 &[&cur.v, to_vertex_hex, to_vertex_edge],
+                &cur.g,
                 bias,
                 &mut next.v,
             );
             residual(norm, &cur.v, &mut next.v, d);
 
             let (lin, norm) = &block.edge;
-            lin.fold(isa, &cur.g, bias);
-            lin.forward(isa, &[&cur.e, to_edge], bias, &mut next.e);
+            lin.forward_shared(isa, &[&cur.e, to_edge], &cur.g, bias, &mut next.e);
             residual(norm, &cur.e, &mut next.e, d);
 
             let (lin, norm) = &block.hex;
-            lin.fold(isa, &cur.g, bias);
-            lin.forward(isa, &[&cur.h, to_hex], bias, &mut next.h);
+            lin.forward_shared(isa, &[&cur.h, to_hex], &cur.g, bias, &mut next.h);
             residual(norm, &cur.h, &mut next.h, d);
 
             let (lin, norm) = &block.global;
-            lin.forward(
-                isa,
-                &[&cur.g, from_v, from_e, from_h],
-                lin.bias(),
-                &mut next.g,
-            );
+            lin.forward(isa, &[&cur.g, from_v, from_e, from_h], &mut next.g);
             residual(norm, &cur.g, &mut next.g, d);
 
             std::mem::swap(cur, next);
@@ -302,17 +295,13 @@ impl Gnn {
         let (roads, rest) = rest.split_at_mut(N_EDGES);
         let (robber, global) = rest.split_at_mut(N_HEXES);
         let mut pairs = [0.0; 2 * N_VERTICES];
-        self.vertex_policy
-            .forward(isa, &[&cur.v], self.vertex_policy.bias(), &mut pairs);
+        self.vertex_policy.forward(isa, &[&cur.v], &mut pairs);
         for ((pair, s), c) in pairs.as_chunks::<2>().0.iter().zip(settlements).zip(cities) {
             [*s, *c] = *pair;
         }
-        self.edge_policy
-            .forward(isa, &[&cur.e], self.edge_policy.bias(), roads);
-        self.hex_policy
-            .forward(isa, &[&cur.h], self.hex_policy.bias(), robber);
-        self.global_policy
-            .forward(isa, &[&cur.g], self.global_policy.bias(), global);
+        self.edge_policy.forward(isa, &[&cur.e], roads);
+        self.hex_policy.forward(isa, &[&cur.h], robber);
+        self.global_policy.forward(isa, &[&cur.g], global);
 
         out.aux.resize(hd.aux_dim as usize, 0.0);
         let hidden = &mut pooled[..d];
@@ -320,9 +309,9 @@ impl Gnn {
             (&self.value, &mut out.value[..]),
             (&self.aux, &mut out.aux[..]),
         ] {
-            first.forward(isa, &[&cur.g], first.bias(), hidden);
+            first.forward(isa, &[&cur.g], hidden);
             relu(hidden);
-            second.forward(isa, &[hidden], second.bias(), y);
+            second.forward(isa, &[hidden], y);
         }
     }
 }
@@ -349,9 +338,9 @@ impl Mlp {
         for (i, lin) in self.hidden.iter().enumerate() {
             if i == 0 {
                 let parts = [obs.hex, obs.vertex, obs.edge, obs.global];
-                lin.forward(isa, &parts, lin.bias(), cur);
+                lin.forward(isa, &parts, cur);
             } else {
-                lin.forward(isa, &[cur], lin.bias(), next);
+                lin.forward(isa, &[cur], next);
                 std::mem::swap(cur, next);
             }
             relu(cur);
@@ -362,7 +351,7 @@ impl Mlp {
             (&self.value, &mut out.value[..]),
             (&self.aux, &mut out.aux[..]),
         ] {
-            lin.forward(isa, &[cur], lin.bias(), y);
+            lin.forward(isa, &[cur], y);
         }
     }
 }
@@ -441,13 +430,13 @@ impl Network {
         );
         assert_eq!(obs.edge.len(), N_EDGES * h.f_edge as usize, "edge features");
         assert_eq!(obs.global.len(), h.f_global as usize, "global features");
-        match isa {
-            Isa::Baseline => self.forward_body(isa, obs, scratch, out),
-            // SAFETY: `Isa::available` asked the CPU before handing these out.
+        match isa.level() {
+            Level::Baseline => self.forward_body(isa, obs, scratch, out),
+            // SAFETY: an `Isa` of this level means the CPU has it.
             #[cfg(target_arch = "x86_64")]
-            Isa::Avx2 => unsafe { self.forward_avx2(isa, obs, scratch, out) },
+            Level::Avx2 => unsafe { self.forward_avx2(isa, obs, scratch, out) },
             #[cfg(target_arch = "x86_64")]
-            Isa::Avx512 => unsafe { self.forward_avx512(isa, obs, scratch, out) },
+            Level::Avx512 => unsafe { self.forward_avx512(isa, obs, scratch, out) },
         }
     }
 
@@ -511,7 +500,7 @@ mod tests {
                 let all = out.policy.iter().chain(&out.value).chain(&out.aux);
                 all.map(|v| v.to_bits()).collect()
             };
-            let baseline = bits(Isa::Baseline);
+            let baseline = bits(Isa::available().next().unwrap());
             for isa in Isa::available() {
                 assert_eq!(bits(isa), baseline, "{arch:?} {width}x{layers}, {isa:?}");
             }

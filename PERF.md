@@ -10,11 +10,11 @@ cargo bench -p catan-core
 ```
 
 Benchmark numbers are only comparable within a single runner class, and this
-file holds **three separate measurement sessions on three different machines**.
+file holds **four separate measurement sessions on different machines**.
 Their absolute numbers must not be compared across the divide. Each session is
 internally interleaved, so the before/after *within* a section is real.
 
-The machines are named rather than described, because two of the three are Xeons
+The machines are named rather than described, because two of them are Xeons
 at the same 2.80 GHz and are not the same box. A clock speed is not an identifier.
 
 | section | machine | what it is |
@@ -22,6 +22,7 @@ at the same 2.80 GHz and are not the same box. A clock speed is not an identifie
 | [where it stands today](#where-it-stands-today) and [the M3 decision model](#the-m3-decision-model-changed-the-denominators) | **box C** — Xeon 2.80 GHz, 4 cores | this commit, against its parent |
 | [M2 gate](#m2-gate) through [`pdep`](#pdep-and-why-target-cpunative-is-banned) | **box B** — Xeon 2.80 GHz, avx2 + bmi2 | **M2**, the state at the gate, against **after review**, the pass that gated the victory-point refresh and narrowed the production payout |
 | [after the review pass](#after-the-review-pass) onward | **box A** — Xeon 2.10 GHz | the end-of-turn refresh, and everything up to the M3 model |
+| [the networks on the CPU](#the-networks-on-the-cpu) | **box D** — AMD EPYC, and an Apple A18 Pro | `catan-nn`, against its parent |
 
 The two historical sessions predate the split of `decisions` into `actions`
 (every applied action, the engine-work denominator) and `decisions` (positions a
@@ -479,7 +480,7 @@ random weights. Box D is the median of three such runs, which spread by about
 
 A 64x6 pass is 12.3 M multiply-adds. What the change does, and nothing else:
 all the nodes of a type are one matrix, so a pass over a layer's weights serves
-4 or 8 rows; the global embedding, which every node of a layer receives, is
+2, 4 or 8 rows; the global embedding, which every node of a layer receives, is
 multiplied once per layer; and the sums of `LayerNorm` run as 16 partial sums.
 
 `VecEnv` with three checkpoint opponents, agent decisions/s inside `step()`,

@@ -6,6 +6,7 @@
 use std::hint::black_box;
 
 use catan_nn::{Arch, Header, Network, Observation, Output, Scratch};
+use catan_obs::{F_E, F_G, F_H, F_V, OBS_SCHEMA};
 use criterion::{Criterion, criterion_group, criterion_main};
 
 fn forward(c: &mut Criterion) {
@@ -15,14 +16,13 @@ fn forward(c: &mut Criterion) {
         ("gnn_72x6", Arch::Gnn, 72, 6),
         ("mlp_256x2", Arch::Mlp, 256, 2),
     ] {
-        // The feature counts of `catan-obs`, which this crate does not depend on.
         let header = Header {
             arch,
-            obs_schema: 1,
-            f_hex: 19,
-            f_vertex: 25,
-            f_edge: 6,
-            f_global: 190,
+            obs_schema: OBS_SCHEMA,
+            f_hex: F_H as u32,
+            f_vertex: F_V as u32,
+            f_edge: F_E as u32,
+            f_global: F_G as u32,
             width,
             layers,
             aux_dim: 16,

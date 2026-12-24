@@ -13,6 +13,7 @@ catan-core.workspace = true
 bench = false
 
 [dev-dependencies]
+catan-obs.workspace = true
 criterion = { version = "0.7", default-features = false, features = [
     "cargo_bench_support",
 ] }

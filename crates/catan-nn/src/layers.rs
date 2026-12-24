@@ -9,35 +9,47 @@
 //! the accumulators in registers. Everything else is `#[inline(always)]`, to be
 //! vectorised for the copy it lands in.
 
-/// The instruction sets the code is compiled for, worst first.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Isa {
-    Baseline,
-    #[cfg(target_arch = "x86_64")]
-    Avx2,
-    #[cfg(target_arch = "x86_64")]
-    Avx512,
-}
-
-impl Isa {
-    /// The ones this CPU runs. Nothing else may make a value of this type: the
-    /// calls into the compiled copies rely on it.
-    pub fn available() -> impl DoubleEndedIterator<Item = Isa> {
-        [
-            Some(Isa::Baseline),
-            #[cfg(target_arch = "x86_64")]
-            std::arch::is_x86_feature_detected!("avx2").then_some(Isa::Avx2),
-            #[cfg(target_arch = "x86_64")]
-            std::arch::is_x86_feature_detected!("avx512f").then_some(Isa::Avx512),
-        ]
-        .into_iter()
-        .flatten()
+mod isa {
+    /// The instruction sets the code is compiled for, worst first.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum Level {
+        Baseline,
+        #[cfg(target_arch = "x86_64")]
+        Avx2,
+        #[cfg(target_arch = "x86_64")]
+        Avx512,
     }
 
-    pub fn detect() -> Isa {
-        Isa::available().next_back().unwrap_or(Isa::Baseline)
+    /// A [`Level`] this CPU runs: only this module makes one, after asking, and
+    /// the calls into the compiled copies rely on that.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) struct Isa(Level);
+
+    impl Isa {
+        pub fn available() -> impl DoubleEndedIterator<Item = Isa> {
+            [
+                Some(Level::Baseline),
+                #[cfg(target_arch = "x86_64")]
+                std::arch::is_x86_feature_detected!("avx2").then_some(Level::Avx2),
+                #[cfg(target_arch = "x86_64")]
+                std::arch::is_x86_feature_detected!("avx512f").then_some(Level::Avx512),
+            ]
+            .into_iter()
+            .flatten()
+            .map(Isa)
+        }
+
+        /// The best of [`Isa::available`].
+        pub fn detect() -> Isa {
+            Isa::available().next_back().unwrap_or(Isa(Level::Baseline))
+        }
+
+        pub fn level(self) -> Level {
+            self.0
+        }
     }
 }
+pub(crate) use isa::{Isa, Level};
 
 /// How many rows, or panels of a lone row, one pass over the weights covers
 /// without AVX: x86-64 has 16 SIMD registers to hold their accumulators and
@@ -69,14 +81,6 @@ macro_rules! unrolled {
     };
 }
 
-/// A layer's bias, padded to whole panels, and how many of the layer's last
-/// inputs have been folded into it.
-#[derive(Default)]
-pub(crate) struct Bias {
-    panels: Vec<Panel>,
-    folded: usize,
-}
-
 /// Sequential reader over the payload, in `FORMAT.md` tensor order.
 pub(crate) struct Params<'a>(pub &'a [f32]);
 
@@ -100,15 +104,7 @@ impl<'a> Params<'a> {
                 w[p * n_in + i][l] = torch[o * n_in + i];
             }
         }
-        Linear {
-            n_in,
-            n_out,
-            w,
-            b: Bias {
-                panels: b,
-                folded: 0,
-            },
-        }
+        Linear { n_in, n_out, w, b }
     }
 
     pub fn layer_norm(&mut self, d: usize) -> LayerNorm {
@@ -125,7 +121,8 @@ pub(crate) struct Linear {
     /// `[panel][input][LANES]`, the last panel padded with zeros: the inner
     /// loop reads it front to back.
     w: Vec<Panel>,
-    b: Bias,
+    /// The bias, padded the same way.
+    b: Vec<Panel>,
 }
 
 /// The inputs of one call: the parts of a row are concatenated, and every part
@@ -138,103 +135,95 @@ struct Inputs<'a> {
 }
 
 impl Linear {
-    #[inline(always)]
-    pub fn bias(&self) -> &Bias {
-        &self.b
+    /// `out[r] = bias + W · concat(parts)[r]`, for every row `r`.
+    ///
+    /// The number of rows is `out.len() / n_out`.
+    pub fn forward(&self, isa: Isa, parts: &[&[f32]], out: &mut [f32]) {
+        self.run(isa, parts, 0, &self.b, out);
     }
 
-    /// `out[r] = bias + W[..k] · concat(parts)[r]`, for every row `r`.
-    ///
-    /// The number of rows is `out.len() / n_out`. `k`, the width of the
-    /// concatenation, is what `bias` leaves: see [`Linear::fold`].
-    pub fn forward(&self, isa: Isa, parts: &[&[f32]], bias: &Bias, out: &mut [f32]) {
+    /// [`Linear::forward`] for rows that also end in the same `shared` input:
+    /// its share is computed once, into `bias`, and every row starts from it.
+    pub fn forward_shared(
+        &self,
+        isa: Isa,
+        parts: &[&[f32]],
+        shared: &[f32],
+        bias: &mut Vec<Panel>,
+        out: &mut [f32],
+    ) {
+        bias.clear();
+        bias.extend_from_slice(&self.b);
+        let inputs = Inputs {
+            parts: &[shared],
+            rows: 1,
+            first_column: self.n_in - shared.len(),
+        };
+        // One row as long as the padded panels.
+        self.matrix_for(isa, &inputs, &self.b, bias.as_flattened_mut());
+        self.run(isa, parts, shared.len(), bias, out);
+    }
+
+    /// The rows of `parts`, which leave the last `folded` inputs to `bias`.
+    fn run(&self, isa: Isa, parts: &[&[f32]], folded: usize, bias: &[Panel], out: &mut [f32]) {
         let inputs = Inputs {
             parts,
             rows: out.len() / self.n_out,
             first_column: 0,
         };
         debug_assert_eq!(
-            parts.iter().map(|p| p.len() / inputs.rows).sum::<usize>() + bias.folded,
+            parts.iter().map(|p| p.len() / inputs.rows).sum::<usize>() + folded,
             self.n_in,
             "input width"
         );
-        self.matrix_for(isa, &inputs, &bias.panels, out, self.n_out);
-    }
-
-    /// `out = bias + W[n_in - tail.len()..] · tail`: the share of an input that
-    /// every row has in common, computed once and handed to
-    /// [`Linear::forward`] as the bias.
-    pub fn fold(&self, isa: Isa, tail: &[f32], out: &mut Bias) {
-        out.panels.resize(self.b.panels.len(), [0.0; LANES]);
-        out.folded = tail.len();
-        let inputs = Inputs {
-            parts: &[tail],
-            rows: 1,
-            first_column: self.n_in - tail.len(),
-        };
-        let stride = self.b.panels.len() * LANES;
-        let flat = out.panels.as_flattened_mut();
-        self.matrix_for(isa, &inputs, &self.b.panels, flat, stride);
+        self.matrix_for(isa, &inputs, bias, out);
     }
 
     /// [`Linear::matrix`], compiled for `isa`.
-    fn matrix_for(
-        &self,
-        isa: Isa,
-        inputs: &Inputs,
-        bias: &[Panel],
-        out: &mut [f32],
-        stride: usize,
-    ) {
-        match isa {
-            Isa::Baseline => self.matrix_baseline(inputs, bias, out, stride),
-            // SAFETY: `Isa::available` asked the CPU before handing these out.
+    fn matrix_for(&self, isa: Isa, inputs: &Inputs, bias: &[Panel], out: &mut [f32]) {
+        match isa.level() {
+            Level::Baseline => self.matrix_baseline(inputs, bias, out),
+            // SAFETY: an `Isa` of this level means the CPU has it.
             #[cfg(target_arch = "x86_64")]
-            Isa::Avx2 => unsafe { self.matrix_avx2(inputs, bias, out, stride) },
+            Level::Avx2 => unsafe { self.matrix_avx2(inputs, bias, out) },
             #[cfg(target_arch = "x86_64")]
-            Isa::Avx512 => unsafe { self.matrix_avx512(inputs, bias, out, stride) },
+            Level::Avx512 => unsafe { self.matrix_avx512(inputs, bias, out) },
         }
     }
 
     #[inline(never)]
-    fn matrix_baseline(&self, inputs: &Inputs, bias: &[Panel], out: &mut [f32], stride: usize) {
-        self.matrix::<BASELINE_TILE, BASELINE_TILE>(inputs, bias, out, stride);
+    fn matrix_baseline(&self, inputs: &Inputs, bias: &[Panel], out: &mut [f32]) {
+        self.matrix::<BASELINE_TILE>(inputs, bias, out);
     }
 
     #[cfg(target_arch = "x86_64")]
     #[inline(never)]
     #[target_feature(enable = "avx2")]
-    fn matrix_avx2(&self, inputs: &Inputs, bias: &[Panel], out: &mut [f32], stride: usize) {
-        self.matrix::<4, 4>(inputs, bias, out, stride);
+    fn matrix_avx2(&self, inputs: &Inputs, bias: &[Panel], out: &mut [f32]) {
+        self.matrix::<4>(inputs, bias, out);
     }
 
     #[cfg(target_arch = "x86_64")]
     #[inline(never)]
     #[target_feature(enable = "avx512f")]
-    fn matrix_avx512(&self, inputs: &Inputs, bias: &[Panel], out: &mut [f32], stride: usize) {
-        self.matrix::<8, 8>(inputs, bias, out, stride);
+    fn matrix_avx512(&self, inputs: &Inputs, bias: &[Panel], out: &mut [f32]) {
+        self.matrix::<8>(inputs, bias, out);
     }
 
-    /// The kernel: `R` rows share one pass over a panel of weights, and when
-    /// there are fewer, a row takes `P` panels at once. Output row `r` starts
-    /// at `out[r * stride]`.
+    /// The kernel: `N` rows share one pass over a panel of weights, and when
+    /// there are fewer, a row takes `N` panels at once. Output rows are
+    /// `out.len() / inputs.rows` apart, and cut off there.
     #[inline(always)]
-    fn matrix<const R: usize, const P: usize>(
-        &self,
-        inputs: &Inputs,
-        bias: &[Panel],
-        out: &mut [f32],
-        stride: usize,
-    ) {
-        let panels = self.b.panels.len();
-        if inputs.rows >= R {
+    fn matrix<const N: usize>(&self, inputs: &Inputs, bias: &[Panel], out: &mut [f32]) {
+        let panels = self.b.len();
+        if inputs.rows >= N {
             // Panels outside: one panel's weights stay in L1 for all the rows.
             for p in 0..panels {
-                for r in (0..inputs.rows).step_by(R) {
+                for r in (0..inputs.rows).step_by(N) {
                     // The last tile overlaps its neighbour instead of leaving
                     // rows over, and recomputes the same bits for them.
-                    let r = r.min(inputs.rows - R);
-                    self.tile::<R, 1>(inputs, r, p, bias, out, stride);
+                    let r = r.min(inputs.rows - N);
+                    self.tile::<N, 1>(inputs, r, p, bias, out);
                 }
             }
             return;
@@ -243,16 +232,16 @@ impl Linear {
             // A lone row has too few accumulators to keep the adders busy, so
             // it takes several panels at once.
             let mut p = 0;
-            while p + P <= panels {
-                self.tile::<1, P>(inputs, r, p, bias, out, stride);
-                p += P;
+            while p + N <= panels {
+                self.tile::<1, N>(inputs, r, p, bias, out);
+                p += N;
             }
-            while P > 4 && p + 4 <= panels {
-                self.tile::<1, 4>(inputs, r, p, bias, out, stride);
+            while N > 4 && p + 4 <= panels {
+                self.tile::<1, 4>(inputs, r, p, bias, out);
                 p += 4;
             }
             while p < panels {
-                self.tile::<1, 1>(inputs, r, p, bias, out, stride);
+                self.tile::<1, 1>(inputs, r, p, bias, out);
                 p += 1;
             }
         }
@@ -267,10 +256,10 @@ impl Linear {
         panel: usize,
         bias: &[Panel],
         out: &mut [f32],
-        stride: usize,
     ) {
         let start: [Panel; P] = bias[panel..panel + P].try_into().expect("P panels");
         let acc = self.accumulate::<R, P>(inputs, row, panel, start);
+        let stride = out.len() / inputs.rows;
         let width = (P * LANES).min(stride - panel * LANES);
         unrolled!(r < R => {
             let from = (row + r) * stride + panel * LANES;
@@ -425,10 +414,9 @@ mod tests {
                     sum.to_bits()
                 };
                 for isa in Isa::available() {
-                    let mut folded = Bias::default();
-                    lin.fold(isa, &tail, &mut folded);
+                    let mut bias = Vec::new();
                     let mut got = vec![0.0; rows * n_out];
-                    lin.forward(isa, &[&a, &b], &folded, &mut got);
+                    lin.forward_shared(isa, &[&a, &b], &tail, &mut bias, &mut got);
                     for (at, v) in got.iter().enumerate() {
                         assert_eq!(
                             v.to_bits(),
