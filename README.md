@@ -196,6 +196,8 @@ header:
 
 - `crates/catan-bots/src/eval/features.rs`
 - `crates/catan-bots/src/eval/value.rs`
+- `crates/catan-bots/tests/catanatron.rs`
+- `crates/catan-bots/tests/catanatron/dump.py`
 
-`catan-bots` compiles them in, so redistributing anything that links that crate
-has to follow the GPL. `catan-core` and `catan-cli` do not depend on it.
+`catan-bots` compiles in the two under `src/`, so redistributing anything that
+links that crate has to follow the GPL. `catan-core` and `catan-cli` do not depend on it.
