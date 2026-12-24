@@ -95,24 +95,25 @@ impl ValueWeights {
 
     /// The same terms in log-odds units, for a value head. Catanatron's scale
     /// is a priority order spanning fourteen digits, which no probability can
-    /// hold. These are hand-set and untuned. Enemy production is left out
-    /// because a softmax over the four seats already accounts for rivals.
+    /// hold. Fitted to the winners of self-play games by `examples/tune.rs`;
+    /// the terms are correlated, so no single weight reads as the worth of its
+    /// term.
     pub const WIN_PROB: ValueWeights = ValueWeights {
-        public_vps: 1.0,
-        production: 2.5,
-        enemy_production: 0.0,
-        num_tiles: 0.03,
-        reachable_production_0: 0.0,
-        reachable_production_1: 0.5,
-        buildable_nodes: 0.1,
-        longest_road: 0.1,
-        longest_road_idle: 0.02,
-        hand_synergy: 0.4,
-        hand_resources: 0.05,
-        discard_penalty: -0.2,
-        hand_devs: 0.2,
-        army_size: 0.15,
-        hidden_vps: 1.0,
+        public_vps: 0.424,
+        production: 1.685,
+        enemy_production: 0.158,
+        num_tiles: -0.005,
+        reachable_production_0: 0.746,
+        reachable_production_1: 0.200,
+        buildable_nodes: -0.095,
+        longest_road: 0.082,
+        longest_road_idle: 0.103,
+        hand_synergy: 0.059,
+        hand_resources: 0.059,
+        discard_penalty: -0.027,
+        hand_devs: 0.397,
+        army_size: 0.119,
+        hidden_vps: 0.161,
     };
 }
 
