@@ -55,9 +55,7 @@ pub fn encode(table: &Table, seat: Option<u8>) -> Value {
         .map(|p| {
             let public = seen.public(p);
             // A seat's cards are only ever read through its own view.
-            let own = seat
-                .is_none_or(|me| me == p)
-                .then(|| PlayerView::new(s, p));
+            let own = seat.is_none_or(|me| me == p).then(|| PlayerView::new(s, p));
             json!({
                 "seat": p,
                 "public_vp": public.public_vps,

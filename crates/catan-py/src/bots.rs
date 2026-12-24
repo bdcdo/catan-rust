@@ -114,7 +114,11 @@ pub fn choose(view: PlayerView<'_>, board: &Board, la: &LegalActions, state: &mu
                 }
             }
             K_PLAY_ROAD_BUILDING | K_PLAY_YEAR_OF_PLENTY | K_PLAY_MONOPOLY => {
-                if view.phase() == Phase::Main { 6_000 } else { -1 }
+                if view.phase() == Phase::Main {
+                    6_000
+                } else {
+                    -1
+                }
             }
             K_BUY_DEV => 4_000,
             K_MARITIME_TRADE => {

@@ -346,14 +346,7 @@ fn decide(
         Seat::Net { net, temperature } => NET.with_borrow_mut(|s| {
             let tracker = tracker.expect("a network seat has a tracker");
             // Checkpoints play with whatever the engine allows.
-            encode_view(
-                &view.into(),
-                board,
-                tracker,
-                false,
-                &mut s.obs,
-                &mut s.mask,
-            );
+            encode_view(&view.into(), board, tracker, false, &mut s.obs, &mut s.mask);
             let obs = Observation::from_flat(net.header(), &s.obs);
             net.forward(obs, &mut s.scratch, &mut s.out);
             let i = pick(&s.out.policy, &s.mask, *temperature, rng);

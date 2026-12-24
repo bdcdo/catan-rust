@@ -11,9 +11,9 @@ use catan_core::action::Action;
 use catan_core::board::Board;
 use catan_core::legal::LegalActions;
 use catan_core::policy::{Policies, RandomPolicy};
-use catan_core::view::PlayerView;
 use catan_core::rules;
 use catan_core::state::{GameState, N_PHASES, Phase};
+use catan_core::view::PlayerView;
 
 pub struct Corpus {
     pub board: Board,
