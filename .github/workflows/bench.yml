@@ -42,29 +42,48 @@ jobs:
   criterion:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Write access only where it can actually be granted. On a pull request from a
-    # fork `GITHUB_TOKEN` is read-only whatever this block asks for, so the
-    # comment-on-alert step failed the job for a reason that had nothing to do
-    # with the benchmark. Push events to the default branch are the only ones that
-    # store a baseline or comment.
+    # `permissions` takes literals only: an expression here makes the whole file
+    # invalid and neither job runs. A fork's `GITHUB_TOKEN` is read-only whatever
+    # this asks for, which `comment-on-alert` below allows for.
     permissions:
-      contents: ${{ github.event_name == 'push' && 'write' || 'read' }}
-      pull-requests: ${{ github.event_name == 'push' && 'write' || 'read' }}
+      contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.94.1
       - uses: Swatinem/rust-cache@v2
 
+      # The restored target cache can leave `target/criterion` without its
+      # files. Criterion then prints an error in the middle of each result line
+      # and nothing can be parsed. Comparison is against the history below, not
+      # against Criterion's own baseline.
       - name: Run benchmarks
-        run: cargo bench -p catan-core --locked -- --output-format bencher | tee bench.txt
+        run: |
+          rm -rf target/criterion
+          cargo bench -p catan-core --locked -- --output-format bencher | tee bench.txt
+
+      # History is a JSON file carried between runs in the Actions cache: the
+      # default branch saves it, pull requests compare against the last save.
+      # A `gh-pages` branch would also publish a website.
+      - uses: actions/cache/restore@v4
+        with:
+          path: bench-history.json
+          key: bench-history-${{ github.run_id }}
+          restore-keys: bench-history-
 
       - uses: benchmark-action/github-action-benchmark@v1
         with:
           tool: cargo
           output-file-path: bench.txt
+          external-data-json-path: bench-history.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          # History lives on gh-pages; the branch is created on first run.
-          auto-push: ${{ github.event_name == 'push' }}
           alert-threshold: "130%"
-          comment-on-alert: true
+          # Commenting with a read-only token fails the job.
+          comment-on-alert: ${{ github.event.pull_request.head.repo.fork != true }}
           fail-on-alert: ${{ github.event_name == 'push' }}
+
+      - uses: actions/cache/save@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: bench-history.json
+          key: bench-history-${{ github.run_id }}
