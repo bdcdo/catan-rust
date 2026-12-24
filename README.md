@@ -197,11 +197,12 @@ training, `board="random_tokens"` also shuffles the number tokens.
 | 10 000 heuristic games, 1 / 4 threads | 0.55–0.8 s / 0.19–0.21 s |
 | `VecEnv` agent decisions/s, random opponents | 270k–420k |
 | `VecEnv` agent decisions/s, heuristic opponents | 230k–260k |
-| `VecEnv` agent decisions/s, MLP 256x2 opponents | 18k–19k |
-| `VecEnv` agent decisions/s, GNN 64x6 opponents | 850–970 |
+| `VecEnv` agent decisions/s, MLP 256x2 opponents | 28k–51k |
+| `VecEnv` agent decisions/s, GNN 64x6 opponents | 4.7k–6k |
 
 Checkpoint opponents are bounded by the CPU forward pass, so a league of GNNs is
-some 300x slower than a league of rules. 8 cores were not available to measure.
+some 50x slower than a league of rules. 8 cores were not available to measure.
+The two checkpoint rows are newer than the others: see [PERF.md](PERF.md).
 
 ## Running
 
