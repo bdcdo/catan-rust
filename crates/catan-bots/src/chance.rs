@@ -48,6 +48,14 @@ pub fn is_continuation(phase: Phase) -> bool {
 /// spend all its depth there (`M3-adapter` §9, last section). Inside a search
 /// the whole debt is part of the edge that led to it.
 pub fn resolve_discards(s: &mut GameState, board: &Board) {
+    resolve_discards_with(s, |s, a| rules::apply(s, board, a));
+}
+
+/// [`resolve_discards`] with the caller applying each discard, to watch it.
+pub(crate) fn resolve_discards_with(
+    s: &mut GameState,
+    mut apply: impl FnMut(&mut GameState, Action),
+) {
     while s.phase == Phase::Discard {
         let hand = s.players[s.current as usize].hand;
         // `max_by_key` keeps the last maximum, so reverse to take the first.
@@ -55,7 +63,7 @@ pub fn resolve_discards(s: &mut GameState, board: &Board) {
             .rev()
             .max_by_key(|&r| hand[r as usize])
             .expect("five resources");
-        rules::apply(s, board, Action::new(K_DISCARD, r));
+        apply(s, Action::new(K_DISCARD, r));
     }
 }
 

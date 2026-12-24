@@ -26,12 +26,21 @@ pub trait Search {
 /// so an implementation cannot peek.
 pub trait Determinizer {
     fn sample(&mut self, view: &ObserverView, board: &Board, rng: &mut u64) -> GameState;
+
+    /// The card counting behind the samples, for an evaluator that reads it.
+    fn counts(&self, view: &ObserverView) -> BeliefTracker {
+        BeliefTracker::from_view(view)
+    }
 }
 
 /// A tracker fed with the game's events samples by counting cards.
 impl Determinizer for BeliefTracker {
     fn sample(&mut self, view: &ObserverView, board: &Board, rng: &mut u64) -> GameState {
         self.determinize(view, board, rng)
+    }
+
+    fn counts(&self, _view: &ObserverView) -> BeliefTracker {
+        *self
     }
 }
 

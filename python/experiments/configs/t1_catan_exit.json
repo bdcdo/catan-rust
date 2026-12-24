@@ -1,0 +1,12 @@
+{
+  "name": "t1-catan-exit",
+  "tier": "T1",
+  "env": "catan",
+  "seed": 1,
+  "baseline": "random",
+  "stages": {
+    "imitation": {"share": 0.2, "num_envs": 64, "teacher": "search", "teacher_games": 128, "epochs": 10},
+    "exit": {"share": 0.8, "num_envs": 64, "games_per_iter": 64, "simulations": 32, "iterations": 100000}
+  },
+  "eval": {"num_envs": 32, "max_blocks": 256}
+}

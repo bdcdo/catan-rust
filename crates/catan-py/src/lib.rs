@@ -6,6 +6,7 @@
 
 pub mod bots;
 mod python;
+pub mod search;
 pub mod sim;
 pub mod table;
 pub mod venv;

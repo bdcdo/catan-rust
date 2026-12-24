@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -19,6 +20,7 @@ from dataclasses import asdict, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from catan_train import data as D
@@ -26,7 +28,14 @@ from catan_train.budget import Budget
 from catan_train.catan_env import CatanEnv
 from catan_train.ctnn import export_ctnn, load_ctnn
 from catan_train.env import MockCatanEnv
-from catan_train.exiter import ExItConfig, RootSearch, train_exit
+from catan_train.exiter import (
+    BACKENDS,
+    ExItConfig,
+    NativeSearch,
+    search_for,
+    self_play,
+    train_exit,
+)
 from catan_train.imitation import ImitationConfig, train_imitation
 from catan_train.model import BoardGNN, ModelConfig, n_params
 from catan_train.policy import BuildFirstPolicy, NetworkPolicy, RandomPolicy
@@ -41,6 +50,9 @@ RECORDS = ROOT / "records"
 RUNS = ROOT.parent / "runs"
 
 ENVS = {"mock": MockCatanEnv, "catan": CatanEnv}
+TEACHERS = ("build_first", "search")
+# The teacher plays almost always its most visited move, with some variety.
+TEACHER_TEMPERATURE = 0.25
 
 
 def _pick(cls, d: dict):
@@ -54,9 +66,12 @@ def _check_keys(where: str, d: dict, cls, extra: set[str]) -> None:
 
 
 STAGES = {
-    "imitation": (ImitationConfig, {"share", "data", "teacher_games", "num_envs"}),
+    "imitation": (
+        ImitationConfig,
+        {"share", "data", "teacher", "teacher_games", "teacher_simulations", "num_envs"},
+    ),
     "ppo": (PPOConfig, {"share", "num_envs", "anchor"}),
-    "exit": (ExItConfig, {"share", "num_envs", "simulations"}),
+    "exit": (ExItConfig, {"share", "num_envs", "simulations", "evaluator"}),
 }
 
 
@@ -77,8 +92,23 @@ def validate_config(config: dict) -> None:
         _check_keys(f"stage {stage!r}", d, cls, extra)
         if not d.get("share", 0) > 0:
             raise ValueError(f"stage {stage!r} needs a positive share")
-    if "exit" in config["stages"] and not hasattr(ENVS[config["env"]], "clone_game"):
-        raise ValueError(f"env {config['env']!r} has no clone_game, so it cannot run 'exit'")
+    env = ENVS[config["env"]]
+    imitation, exit_ = (config["stages"].get(s, {}) for s in ("imitation", "exit"))
+    teacher = imitation.get("teacher", TEACHERS[0])
+    if teacher not in TEACHERS:
+        raise ValueError(f"unknown teacher {teacher!r}, have {list(TEACHERS)}")
+    if "evaluator" in exit_ and exit_["evaluator"] not in BACKENDS:
+        raise ValueError(f"unknown evaluator {exit_['evaluator']!r}, have {list(BACKENDS)}")
+    if exit_.get("evaluator") == "mlx" and not importlib.util.find_spec("mlx"):
+        raise ValueError("the 'mlx' evaluator needs MLX: pip install -e '.[mlx]'")
+    for d, key in ((imitation, "teacher_simulations"), (exit_, "simulations")):
+        if not (isinstance(n := d.get(key, 1), int) and n >= 1):
+            raise ValueError(f"{key} must be a whole number of at least 1, not {n!r}")
+    if not hasattr(env, "search"):
+        if teacher == "search" or "evaluator" in exit_:
+            raise ValueError(f"env {config['env']!r} has no native search")
+        if "exit" in config["stages"] and not hasattr(env, "clone_game"):
+            raise ValueError(f"env {config['env']!r} cannot be searched, so it cannot run 'exit'")
     _check_keys("'eval'", config.get("eval", {}), SPRT, {"num_envs", "max_blocks"})
     total = sum(d["share"] for d in config["stages"].values())
     if total > 1 + 1e-9:
@@ -155,7 +185,12 @@ def train(
         else:
             env = env_cls(d.get("num_envs", 16))
             games = d.get("teacher_games", 64)
-            dataset = D.generate(env, BuildFirstPolicy(), games, seed, budget)
+            if d.get("teacher") == "search":
+                search = NativeSearch(simulations=d.get("teacher_simulations", 200))
+                rng = np.random.default_rng(seed)
+                dataset = self_play(env, search, games, TEACHER_TEMPERATURE, rng, budget)
+            else:
+                dataset = D.generate(env, BuildFirstPolicy(), games, seed, budget)
             if dataset is None:
                 raise RuntimeError("the imitation budget ended before any teacher game did")
         m = train_imitation(model, dataset, _pick(ImitationConfig, d), budget, seed)
@@ -173,7 +208,7 @@ def train(
     if d := stages.get("exit"):
         budget = stage_budget(d)
         env = env_cls(d.get("num_envs", 16))
-        search = RootSearch(model, d.get("simulations", 32))
+        search = search_for(env, model, d.get("simulations", 32), d.get("evaluator"))
         m = train_exit(model, env, _pick(ExItConfig, d), search, budget, seed)
         metrics["exit"] = m | {"seconds": budget.elapsed()}
     return metrics

@@ -53,9 +53,9 @@ class SearchableEnv(EnvProtocol, Protocol):
     def clone_game(self, i: int, seed: int) -> EnvProtocol:
         """A one-game copy of game ``i`` with its chance outcomes reseeded.
 
-        An implementation over real Catan must also resample everything the
-        acting seat cannot see (``BeliefTracker::determinize``, issue #30), or
-        search will read the opponents' cards.
+        Only the mock offers this. A copy of a real game would have to
+        resample everything the acting seat cannot see, or search would read the
+        opponents' cards, so ``CatanEnv`` searches inside the engine instead.
         """
         ...
 

@@ -3,11 +3,17 @@
 //! Nothing here depends on Python: the bindings hand in the observation and
 //! mask buffers as slices.
 
+use std::sync::Arc;
+
+use catan_bots::HeuristicEvaluator;
+use catan_bots::search::MctsConfig;
 use catan_core::action::{ACTION_SPACE, Action, K_SKIP};
 use catan_core::{N_PLAYERS, Phase, rng};
+use catan_nn::Network;
 use catan_obs::{action_from_index, action_index};
 use rayon::prelude::*;
 
+use crate::search::{self, Forward, Local, NetEvaluator};
 use crate::table::{FLAT_DIM, Lineup, MIN_MAX_ACTIONS, Seat, Settings, Table, mix};
 
 #[derive(Clone)]
@@ -210,6 +216,27 @@ impl Env {
     }
 }
 
+/// Who judges the positions of a search run here.
+#[derive(Clone)]
+pub enum Judge {
+    Heuristic,
+    Net(Arc<Network>),
+}
+
+fn judged<F: Forward>(
+    table: &Table,
+    config: MctsConfig,
+    seed: u64,
+    forward: F,
+) -> Result<[f32; ACTION_SPACE], String> {
+    let mut broken = false;
+    let visits = table.search(config, seed, NetEvaluator::new(forward, &mut broken));
+    if broken {
+        return Err("the evaluator returned a NaN or an infinity".into());
+    }
+    Ok(visits)
+}
+
 /// A pool of `n_threads`, or `None` to use rayon's global one.
 pub(crate) fn build_pool(n_threads: Option<usize>) -> Result<Option<rayon::ThreadPool>, String> {
     n_threads
@@ -257,6 +284,75 @@ impl VecEnv {
 
     pub fn outcome(&self, env: usize) -> &Outcome {
         &self.envs[env].out
+    }
+
+    /// The games a search of `rows` is about.
+    fn searched(&self, rows: &[usize]) -> Result<Vec<&Env>, String> {
+        rows.iter()
+            .map(|&i| {
+                self.envs
+                    .get(i)
+                    .filter(|env| !env.halted())
+                    .ok_or_else(|| format!("env {i}: no decision is waiting"))
+            })
+            .collect()
+    }
+
+    /// IS-MCTS on the pending decision of each env in `rows`: visit counts,
+    /// `[rows.len() * 296]`, by action index. Nothing moves.
+    pub fn search(
+        &self,
+        rows: &[usize],
+        config: MctsConfig,
+        seed: u64,
+        judge: Judge,
+    ) -> Result<Vec<f32>, String> {
+        let envs = self.searched(rows)?;
+        let run = || {
+            envs.par_iter()
+                .zip(rows)
+                .map(|(env, &row)| {
+                    let seed = mix(seed, row as u64);
+                    match &judge {
+                        Judge::Heuristic => {
+                            let heuristic = HeuristicEvaluator::default();
+                            Ok(env.table.search(config, seed, heuristic))
+                        }
+                        Judge::Net(net) => {
+                            judged(&env.table, config, seed, Local::new(net.clone()))
+                        }
+                    }
+                })
+                .collect::<Result<Vec<_>, String>>()
+        };
+        let visits = match &self.pool {
+            Some(pool) => pool.install(run),
+            None => run(),
+        }?;
+        Ok(visits.concat())
+    }
+
+    /// [`search`](VecEnv::search) judged by `evaluate`, called on this thread
+    /// with a batch from all the searched games at once. See
+    /// [`search::batched`].
+    pub fn search_batched<E: From<String>>(
+        &self,
+        rows: &[usize],
+        config: MctsConfig,
+        seed: u64,
+        evaluate: impl FnMut(Vec<f32>) -> Result<(Vec<f32>, Vec<f32>), E>,
+    ) -> Result<Vec<f32>, E> {
+        let envs = self.searched(rows)?;
+        let visits = search::batched(
+            envs.len(),
+            |job, remote| {
+                let seed = mix(seed, rows[job] as u64);
+                judged(&envs[job].table, config, seed, remote)
+            },
+            evaluate,
+        )?;
+        let visits = visits.into_iter().collect::<Result<Vec<_>, String>>()?;
+        Ok(visits.concat())
     }
 
     fn for_each_env(
