@@ -89,6 +89,8 @@ jobs:
       # The CPU wheel first, or the training package pulls the CUDA one.
       - run: pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -e './python[dev]'
+      # MLX's CPU build: the evaluator is for Mac GPUs, the arithmetic is the same.
+      - run: pip install "mlx[cpu]==0.33.0"
       # The engine tests skip themselves when the extension is missing, so a
       # skip here means something did not run.
       - run: pytest -q -rs | tee pytest.log && ! grep -E '[0-9]+ skipped' pytest.log
