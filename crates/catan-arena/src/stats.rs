@@ -36,33 +36,32 @@ pub fn wilson(wins: u64, games: u64, z: f64) -> Interval {
     }
 }
 
-/// Percentile interval of `statistic` over boards drawn with replacement.
+/// `statistic` of `samples` draws of the boards, with replacement.
 ///
 /// `statistic` gets the indices of the drawn boards.
-pub fn cluster_bootstrap(
+pub fn resample<T>(
     clusters: usize,
     samples: usize,
     seed: u64,
-    mut statistic: impl FnMut(&[usize]) -> f64,
-) -> Interval {
+    mut statistic: impl FnMut(&[usize]) -> T,
+) -> Vec<T> {
     assert!(clusters > 0 && samples > 0, "nothing to resample");
     let mut rng = seed_state(seed);
     let mut drawn = vec![0usize; clusters];
-    let mut values: Vec<f64> = (0..samples)
+    (0..samples)
         .map(|_| {
             for slot in drawn.iter_mut() {
                 *slot = below_unbiased(&mut rng, clusters as u32) as usize;
             }
             statistic(&drawn)
         })
-        .collect();
-    values.sort_by(f64::total_cmp);
-    percentile_interval(&values)
+        .collect()
 }
 
-/// The central 95% of `sorted`, which is in ascending order and not empty.
-pub fn percentile_interval(sorted: &[f64]) -> Interval {
-    let at = |q: f64| sorted[((sorted.len() - 1) as f64 * q).round() as usize];
+/// The central 95% of `values`, which are not empty.
+pub fn percentile_interval(mut values: Vec<f64>) -> Interval {
+    values.sort_by(f64::total_cmp);
+    let at = |q: f64| values[((values.len() - 1) as f64 * q).round() as usize];
     Interval {
         low: at(0.025),
         high: at(0.975),
@@ -71,14 +70,14 @@ pub fn percentile_interval(sorted: &[f64]) -> Interval {
 
 /// Bootstrap of a ratio of sums: `(numerator, denominator)` per board.
 pub fn bootstrap_ratio(per_cluster: &[(f64, f64)], samples: usize, seed: u64) -> Interval {
-    cluster_bootstrap(per_cluster.len(), samples, seed, |drawn| {
+    percentile_interval(resample(per_cluster.len(), samples, seed, |drawn| {
         let (mut top, mut bottom) = (0.0, 0.0);
         for &i in drawn {
             top += per_cluster[i].0;
             bottom += per_cluster[i].1;
         }
         if bottom == 0.0 { 0.0 } else { top / bottom }
-    })
+    }))
 }
 
 #[cfg(test)]

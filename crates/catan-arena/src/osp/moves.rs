@@ -10,11 +10,12 @@ use catan_core::action::*;
 use catan_core::cards::*;
 use catan_core::legal::{LegalActions, flag_of};
 use catan_core::policy::Policy;
-use catan_core::rules::{self, frontier, robber};
+use catan_core::rules::robber;
 use catan_core::{Action, Board, GameState, Phase};
 use serde_json::{Value, json};
 
 use super::sgn;
+use crate::game::legal;
 
 /// The protocol's form of the move made of `actions`.
 pub fn encode(actions: &[Action]) -> Value {
@@ -70,7 +71,7 @@ pub fn encode(actions: &[Action]) -> Value {
 /// Called only between moves, so `Steal`, `Monopoly` and `YearOfPlenty*` never
 /// show up here.
 pub fn legal_moves(s: &GameState) -> Vec<(Value, Vec<Action>)> {
-    let la = rules::generate(s);
+    let la = legal(s);
     let p = s.current as usize;
     let mut moves: Vec<Vec<Action>> = Vec::new();
 
@@ -85,13 +86,6 @@ pub fn legal_moves(s: &GameState) -> Vec<(Value, Vec<Action>)> {
     } else {
         for action in la.to_vec() {
             match action.kind() {
-                K_PLAY_ROAD_BUILDING => {
-                    // The ruleset says `road_building: forced`: the card needs a
-                    // road left and a place for it.
-                    if s.players[p].roads_left() > 0 && frontier::road_frontier(s, p) != 0 {
-                        moves.push(vec![action]);
-                    }
-                }
                 K_PLAY_YEAR_OF_PLENTY => year_of_plenty(s, action, &mut moves),
                 K_PLAY_MONOPOLY => {
                     for r in 0..N_RESOURCES as u8 {
@@ -369,6 +363,7 @@ mod tests {
     use crate::board::benchmark_board;
     use crate::game::Table;
     use crate::policy::{BuiltinKind, WeightedRandom};
+    use catan_core::rules;
 
     /// Walk real games: every listed move is made of legal actions, its encoding
     /// is unique, and the agent side decodes it back to the same move.

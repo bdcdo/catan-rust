@@ -10,15 +10,17 @@
 //! win. Dropping the board instead would let an agent shed a bad position by
 //! crashing.
 
+use std::ops::ControlFlow;
+
 use catan_core::policy::Policy;
 use catan_core::state::N_PLAYERS;
 use serde_json::{Value, json};
 
 use crate::board::benchmark_board;
-use crate::duel::{self, finishing_order, placements};
-use crate::game::{self, GameOptions, GameRecord, Player};
+use crate::game::{GameRecord, Player};
 use crate::policy::AgentSpec;
-use crate::rating::{self, Ranking};
+use crate::rating::{self, BoardRankings, Ranking, placements};
+use crate::runner::{Settings, play_boards, play_table, player};
 use crate::seed::{Stream, derive};
 use crate::stats::{self, BOOTSTRAP_SAMPLES, Interval};
 
@@ -31,10 +33,7 @@ pub const N_ORDERS: usize = 24;
 #[derive(Clone, Debug)]
 pub struct Config {
     pub players: [AgentSpec; N_PLAYERS],
-    pub seed: u64,
-    pub boards: u64,
-    pub threads: usize,
-    pub game: GameOptions,
+    pub settings: Settings,
 }
 
 /// Every seating order: `order[seat]` is the player in that seat.
@@ -58,10 +57,20 @@ pub struct BoardResult {
     pub games: Vec<GameRecord>,
 }
 
-/// Play the comparison between `config.players`.
-pub fn run(config: &Config, progress: impl FnMut(u64)) -> Result<Vec<BoardResult>, String> {
-    let seats = |player: usize, seed: u64| duel::player(&config.players[player], seed);
-    run_with(config, seats, progress)
+impl AsRef<[GameRecord]> for BoardResult {
+    fn as_ref(&self) -> &[GameRecord] {
+        &self.games
+    }
+}
+
+/// Play the comparison between `config.players`. `each` is called after every
+/// board with the boards so far.
+pub fn run(
+    config: &Config,
+    each: impl FnMut(&[BoardResult]) -> Result<(), String>,
+) -> Result<Vec<BoardResult>, String> {
+    let seats = |p: usize, seed: u64| player(&config.players[p], seed);
+    run_with(config, seats, each)
 }
 
 /// [`run`] with any policy type in the seats: `seats(player, seed)` builds
@@ -69,64 +78,43 @@ pub fn run(config: &Config, progress: impl FnMut(u64)) -> Result<Vec<BoardResult
 pub fn run_with<P: Policy>(
     config: &Config,
     seats: impl Fn(usize, u64) -> Result<Player<P>, String> + Sync,
-    mut progress: impl FnMut(u64),
+    mut each: impl FnMut(&[BoardResult]) -> Result<(), String>,
 ) -> Result<Vec<BoardResult>, String> {
+    let Settings { seed, game, .. } = config.settings;
     let play = |index: u64| -> Result<BoardResult, String> {
-        let board = benchmark_board(derive(config.seed, Stream::Board, index));
-        let game_seed = derive(config.seed, Stream::Game, index);
+        let board = benchmark_board(derive(seed, Stream::Board, index));
+        let game_seed = derive(seed, Stream::Game, index);
         let mut games = Vec::with_capacity(N_ORDERS);
         for (i, order) in orders().iter().enumerate() {
-            let mut table = Vec::with_capacity(N_PLAYERS);
-            for (seat, &player) in order.iter().enumerate() {
-                let seed = derive(game_seed, Stream::Policy, seat as u64);
-                table.push(seats(player, seed)?);
-            }
-            let mut table: [Player<P>; N_PLAYERS] =
-                table.try_into().ok().expect("four seats were pushed");
             let id = format!("b{index}-o{i}");
-            games.push(game::play(&id, game_seed, &board, &mut table, config.game));
+            games.push(play_table(&id, game_seed, &board, game, |seat, seed| {
+                seats(order[seat], seed)
+            })?);
         }
         Ok(BoardResult { index, games })
     };
 
-    let batch = (config.threads.max(1) * 2) as u64;
     let mut boards = Vec::new();
-    let mut failed = 0;
-    let mut from = 0;
-    while from < config.boards {
-        let to = config.boards.min(from + batch);
-        for board in duel::play_range(config.threads, from, to, &play)? {
-            failed += board
-                .games
-                .iter()
-                .filter(|g| !g.failures.is_empty())
-                .count() as u64;
-            if failed > duel::max_failed((boards.len() as u64 + 1) * N_ORDERS as u64) {
-                let last = board.games.iter().flat_map(|g| &g.failures).next();
-                return Err(format!("too many failed games, the last: {last:?}"));
-            }
-            boards.push(board);
-        }
-        from = to;
-        progress(from);
-    }
+    play_boards(&config.settings, &play, |board| {
+        boards.push(board);
+        each(&boards)?;
+        Ok(ControlFlow::Continue(()))
+    })?;
     Ok(boards)
 }
 
 /// The finishing order of a game by player, or `None` for a game cut at the
-/// turn limit.
+/// turn limit. Failed seats share the last places.
 fn ranking(game: &GameRecord, order: &[usize; N_PLAYERS]) -> Option<Ranking> {
-    let Some(failure) = game.failures.first() else {
-        return finishing_order(game.winner?, &game.vp, order);
-    };
-    let failed = failure.seat as usize;
-    let mut rest: Vec<usize> = (0..N_PLAYERS).filter(|&s| s != failed).collect();
-    rest.sort_by_key(|&s| std::cmp::Reverse(game.vp[s]));
-    let mut groups: Ranking = rest
-        .chunk_by(|&a, &b| game.vp[a] == game.vp[b])
-        .map(|tie| tie.iter().map(|&s| order[s]).collect())
-        .collect();
-    groups.push(vec![order[failed]]);
+    if game.failures.is_empty() {
+        return Some(rating::finishing_order(game.winner?, &game.vp, order));
+    }
+    let failed = game.failed();
+    let seats = 0..N_PLAYERS;
+    let mut groups = rating::by_points(seats.clone().filter(|&s| !failed[s]), &game.vp, order);
+    let mut last: Vec<usize> = seats.filter(|&s| failed[s]).map(|s| order[s]).collect();
+    last.sort_unstable();
+    groups.push(last);
     Some(groups)
 }
 
@@ -164,17 +152,18 @@ pub fn summarize(boards: &[BoardResult], seed: u64) -> Summary {
     let mut places = [[0.0; N_PLAYERS]; N_PLAYERS];
     let mut forfeits = [0u64; N_PLAYERS];
     let (mut truncated, mut ranked, mut scored) = (0, 0u64, 0u64);
-    // Distinct finishing orders, and how often each board produced them.
-    let mut patterns: Vec<Ranking> = Vec::new();
-    let mut board_patterns: Vec<Vec<usize>> = vec![Vec::new(); boards.len()];
+    let mut rankings = BoardRankings::default();
 
     for (b, board) in boards.iter().enumerate() {
+        let mut mine = Vec::new();
         for (game, order) in board.games.iter().zip(&seating) {
             if let Some(winner) = game.winner {
                 wins[b][order[winner as usize]] += 1.0;
             }
-            if let Some(failure) = game.failures.first() {
-                forfeits[order[failure.seat as usize]] += 1;
+            if !game.failures.is_empty() {
+                for (seat, failed) in game.failed().into_iter().enumerate() {
+                    forfeits[order[seat]] += u64::from(failed);
+                }
             } else {
                 truncated += u64::from(game.truncated());
                 scored += 1;
@@ -189,44 +178,20 @@ pub fn summarize(boards: &[BoardResult], seed: u64) -> Summary {
                         *slot += share;
                     }
                 }
-                let at = patterns
-                    .iter()
-                    .position(|p| *p == result)
-                    .unwrap_or_else(|| {
-                        patterns.push(result);
-                        patterns.len() - 1
-                    });
-                board_patterns[b].push(at);
+                mine.push(result);
             }
         }
+        rankings.push(mine);
     }
 
     let games = (boards.len() * N_ORDERS) as u64;
     let boot = derive(seed, Stream::Bootstrap, 0);
-    let ratings = |drawn: &[usize]| {
-        let mut weight = vec![0.0; patterns.len()];
-        for &b in drawn {
-            for &p in &board_patterns[b] {
-                weight[p] += 1.0;
-            }
-        }
-        let games: Vec<(Ranking, f64)> = patterns
-            .iter()
-            .cloned()
-            .zip(weight)
-            .filter(|g| g.1 > 0.0)
-            .collect();
-        rating::fit(N_PLAYERS, &games, 0)
-    };
+    let ratings = |drawn: &[usize]| rankings.fit(N_PLAYERS, drawn, 0);
     let all: Vec<usize> = (0..boards.len()).collect();
     let fitted = ratings(&all);
     // One set of refits serves the four intervals: the same boards are drawn
     // for each player.
-    let mut refits: Vec<Vec<f64>> = Vec::with_capacity(RATING_SAMPLES);
-    stats::cluster_bootstrap(boards.len(), RATING_SAMPLES, boot, |drawn| {
-        refits.push(ratings(drawn));
-        0.0
-    });
+    let refits = stats::resample(boards.len(), RATING_SAMPLES, boot, ratings);
 
     let players = std::array::from_fn(|p| {
         let ratio = |value: &dyn Fn(&[f64; N_PLAYERS]) -> f64| {
@@ -236,8 +201,6 @@ pub fn summarize(boards: &[BoardResult], seed: u64) -> Summary {
         };
         let total: f64 = wins.iter().map(|w| w[p]).sum();
         let first: f64 = wins.iter().map(|w| w[0]).sum();
-        let mut samples: Vec<f64> = refits.iter().map(|r| r[p]).collect();
-        samples.sort_by(f64::total_cmp);
         PlayerSummary {
             wins: total as u64,
             win_rate: total / games as f64,
@@ -247,7 +210,7 @@ pub fn summarize(boards: &[BoardResult], seed: u64) -> Summary {
             mean_vp: vp[p] / scored.max(1) as f64,
             placements: places[p].map(|x| x / ranked.max(1) as f64),
             rating: fitted[p],
-            rating_interval: stats::percentile_interval(&samples),
+            rating_interval: stats::percentile_interval(refits.iter().map(|r| r[p]).collect()),
             forfeits: forfeits[p],
         }
     });
@@ -267,22 +230,11 @@ pub fn game_lines(config: &Config, board: &BoardResult) -> Vec<Value> {
         .iter()
         .zip(orders())
         .map(|(game, order)| {
-            let failures: Vec<Value> = game
-                .failures
-                .iter()
-                .map(|f| json!({"seat": f.seat, "n": f.n, "code": f.code, "message": f.message}))
-                .collect();
-            json!({
-                "board": board.index,
-                "run_seed": config.seed,
-                "seats": order,
-                "winner": game.winner,
-                "vp": game.vp,
-                "turns": game.turns,
-                "moves": game.moves,
-                "actions": game.actions,
-                "failures": failures,
-            })
+            let mut line = game.to_json();
+            line["board"] = json!(board.index);
+            line["run_seed"] = json!(config.settings.seed);
+            line["seats"] = json!(order);
+            line
         })
         .collect()
 }
@@ -292,12 +244,14 @@ pub fn game_lines(config: &Config, board: &BoardResult) -> Vec<Value> {
 fn builtin(players: [crate::policy::BuiltinKind; N_PLAYERS], boards: u64) -> Summary {
     let config = Config {
         players: players.map(AgentSpec::Builtin),
-        seed: 11,
-        boards,
-        threads: 2,
-        game: GameOptions::default(),
+        settings: Settings {
+            seed: 11,
+            boards,
+            threads: 2,
+            game: crate::game::GameOptions::default(),
+        },
     };
-    summarize(&run(&config, |_| {}).unwrap(), config.seed)
+    summarize(&run(&config, |_| Ok(())).unwrap(), config.settings.seed)
 }
 
 #[cfg(test)]
@@ -353,8 +307,17 @@ mod tests {
                 message: String::new(),
             }],
             timing: Default::default(),
+            open_hand: [false; N_PLAYERS],
         };
         let order = ranking(&game, &[3, 2, 1, 0]).unwrap();
-        assert_eq!(order, vec![vec![1], vec![2, 0], vec![3]]);
+        assert_eq!(order, vec![vec![1], vec![0, 2], vec![3]]);
+        // Two failures in one game: both are last.
+        let mut two = game;
+        two.failures.push(SeatFailure {
+            seat: 2,
+            ..two.failures[0].clone()
+        });
+        let order = ranking(&two, &[3, 2, 1, 0]).unwrap();
+        assert_eq!(order, vec![vec![0, 2], vec![1, 3]]);
     }
 }

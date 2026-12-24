@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use catan_arena::compare;
 use catan_arena::duel::{self, Config, Run, Summary};
-use catan_arena::game::GameOptions;
+use catan_arena::game::{GameOptions, GameRecord};
 use catan_arena::osp::{self, AgentSession};
 use catan_arena::policy::{AgentSpec, BuiltinKind};
+use catan_arena::runner::Settings;
 use catan_arena::sprt::{Sprt, Verdict, win_probability};
 
 const USAGE: &str = "usage: catan-arena <command> [options]
@@ -34,6 +35,8 @@ sprt:
   --alpha X --beta X  error rates                         (default 0.05)
 agent:
   --policy NAME       random | weighted                   (default weighted)
+
+osp:<command> runs through sh. In a chain, write exec before the agent.
 
 exit status of sprt: 0 H1 accepted, 1 H0 accepted, 2 undecided. Errors: 64.";
 
@@ -100,17 +103,19 @@ impl Flags {
     }
 }
 
+/// The options of every kind of run.
+const RUN_FLAGS: [&str; 6] = [
+    "--seed",
+    "--boards",
+    "--threads",
+    "--turn-limit",
+    "--decide-ms",
+    "--out",
+];
+
 fn cmd_match(args: &[String], sequential: bool) -> Result<ExitCode, String> {
-    let mut known = vec![
-        "--candidate",
-        "--baseline",
-        "--seed",
-        "--boards",
-        "--threads",
-        "--turn-limit",
-        "--decide-ms",
-        "--out",
-    ];
+    let mut known = vec!["--candidate", "--baseline"];
+    known.extend(RUN_FLAGS);
     if sequential {
         known.extend(["--elo0", "--elo1", "--alpha", "--beta"]);
     }
@@ -118,14 +123,10 @@ fn cmd_match(args: &[String], sequential: bool) -> Result<ExitCode, String> {
     let candidate = AgentSpec::parse(flags.get("--candidate").ok_or("--candidate is required")?)?;
     let baseline = AgentSpec::parse(flags.get("--baseline").unwrap_or("random"))?;
     let boards = if sequential { 20_000 } else { 250 };
-    let settings = settings(&flags, &[&candidate, &baseline], boards)?;
     let config = Config {
+        settings: settings(&flags, &[&candidate, &baseline], boards)?,
         candidate,
         baseline,
-        seed: settings.seed,
-        boards: settings.boards,
-        threads: settings.threads,
-        game: settings.game,
     };
     let sprt = if sequential {
         let d = Sprt::default();
@@ -143,33 +144,28 @@ fn cmd_match(args: &[String], sequential: bool) -> Result<ExitCode, String> {
     let mut out = open_out(&flags)?;
 
     let mut last = std::time::Instant::now();
-    let run = duel::run(&config, sprt, |played, tally| {
+    let run = duel::run(&config, sprt, |run| {
+        let board = run.boards.last().expect("a board was just played");
+        write_out(&mut out, duel::game_lines(&config, board))?;
         if last.elapsed() >= Duration::from_secs(10) {
             last = std::time::Instant::now();
-            let llr = sprt.map(|s| format!(", llr {:.2}", s.llr(tally)));
+            let llr = sprt.map(|s| format!(", llr {:.2}", s.llr(&run.tally)));
             eprintln!(
-                "{played} boards, wins per board {tally:?}{}",
+                "{} boards, wins per board {:?}{}",
+                run.boards.len(),
+                run.tally,
                 llr.unwrap_or_default()
             );
         }
+        Ok(())
     })?;
 
-    let lines = run.boards.iter();
-    write_out(&mut out, lines.flat_map(|b| duel::game_lines(&config, b)))?;
     report(&config, &run, sprt)?;
     Ok(match run.verdict {
         None | Some(Verdict::AcceptH1) => ExitCode::SUCCESS,
         Some(Verdict::AcceptH0) => ExitCode::from(1),
         Some(Verdict::Continue) => ExitCode::from(2),
     })
-}
-
-/// What every kind of run takes.
-struct Settings {
-    seed: u64,
-    boards: u64,
-    threads: usize,
-    game: GameOptions,
 }
 
 fn settings(flags: &Flags, agents: &[&AgentSpec], boards: u64) -> Result<Settings, String> {
@@ -207,7 +203,8 @@ fn open_out(flags: &Flags) -> Result<Out, String> {
     }
 }
 
-fn write_out(out: &mut Out, lines: impl Iterator<Item = serde_json::Value>) -> Result<(), String> {
+/// Flushed board by board: a run that is interrupted keeps what it played.
+fn write_out(out: &mut Out, lines: Vec<serde_json::Value>) -> Result<(), String> {
     if let Some(out) = out.as_mut() {
         for line in lines {
             writeln!(out, "{line}").map_err(|e| format!("--out: {e}"))?;
@@ -218,15 +215,8 @@ fn write_out(out: &mut Out, lines: impl Iterator<Item = serde_json::Value>) -> R
 }
 
 fn cmd_compare(args: &[String]) -> Result<ExitCode, String> {
-    let known = [
-        "--player",
-        "--seed",
-        "--boards",
-        "--threads",
-        "--turn-limit",
-        "--decide-ms",
-        "--out",
-    ];
+    let mut known = vec!["--player"];
+    known.extend(RUN_FLAGS);
     let flags = Flags::parse(args, &known)?;
     let players: Vec<AgentSpec> = flags
         .all("--player")
@@ -235,39 +225,34 @@ fn cmd_compare(args: &[String]) -> Result<ExitCode, String> {
     let players: [AgentSpec; 4] = players
         .try_into()
         .map_err(|_| "compare takes --player four times")?;
-    let settings = settings(&flags, &players.each_ref(), 50)?;
     let config = compare::Config {
+        settings: settings(&flags, &players.each_ref(), 50)?,
         players,
-        seed: settings.seed,
-        boards: settings.boards,
-        threads: settings.threads,
-        game: settings.game,
     };
     let mut out = open_out(&flags)?;
 
     let mut last = std::time::Instant::now();
-    let boards = compare::run(&config, |played| {
+    let boards = compare::run(&config, |boards| {
+        let board = boards.last().expect("a board was just played");
+        write_out(&mut out, compare::game_lines(&config, board))?;
         if last.elapsed() >= Duration::from_secs(10) {
             last = std::time::Instant::now();
-            eprintln!("{played} boards");
+            eprintln!("{} boards", boards.len());
         }
+        Ok(())
     })?;
-    let lines = boards.iter();
-    write_out(
-        &mut out,
-        lines.flat_map(|b| compare::game_lines(&config, b)),
-    )?;
 
-    let s = compare::summarize(&boards, config.seed);
+    let s = compare::summarize(&boards, config.settings.seed);
     let percent = |x: f64| format!("{:.1}%", x * 100.0);
     let points = |x: f64| format!("{:+.1}", x * 100.0);
     println!(
         "seed {}, {} boards x 24 seatings = {} games, {} cut at the turn limit",
-        config.seed, s.boards, s.games, s.truncated
+        config.settings.seed, s.boards, s.games, s.truncated
     );
+    warn_open_hand(boards.iter().flat_map(|b| &b.games));
     println!("intervals are 95%, resampling boards; differences are against player A");
     for ((name, player), label) in config.players.iter().zip(&s.players).zip("ABCD".chars()) {
-        println!("\n{label}  {}", name_of(name));
+        println!("\n{label}  {name}");
         println!(
             "   win rate   {}  [{}, {}]",
             percent(player.win_rate),
@@ -296,29 +281,25 @@ fn cmd_compare(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn name_of(agent: &AgentSpec) -> String {
-    match agent {
-        AgentSpec::Builtin(kind) => kind.name().to_string(),
-        AgentSpec::Osp(command) => format!("osp:{command}"),
+fn warn_open_hand<'a>(mut games: impl Iterator<Item = &'a GameRecord>) {
+    if games.any(|g| g.open_hand.contains(&true)) {
+        println!("OPEN HAND: an agent was shown every hand; no track takes this result");
     }
 }
 
 fn report(config: &Config, run: &Run, sprt: Option<Sprt>) -> Result<(), String> {
-    let s: Summary =
-        duel::summarize(run, config.seed).ok_or("every board was dropped: nothing to report")?;
+    let s: Summary = duel::summarize(run, config.settings.seed)
+        .ok_or("every board was dropped: nothing to report")?;
     let percent = |x: f64| format!("{:.1}%", x * 100.0);
     println!(
         "candidate {}  vs  3x {}   (seed {}, {} boards, {} games)",
-        name_of(&config.candidate),
-        name_of(&config.baseline),
-        config.seed,
-        s.boards,
-        s.games
+        config.candidate, config.baseline, config.settings.seed, s.boards, s.games
     );
     println!(
         "dropped boards {}, candidate forfeits {}, games cut at the turn limit {}",
         s.dropped_boards, s.forfeits, s.truncated
     );
+    warn_open_hand(run.boards.iter().flat_map(|b| &b.games));
     println!("win rate      {}   (even is 25.0%)", percent(s.win_rate));
     println!(
         "  95% by board  [{}, {}]   <- cluster bootstrap",

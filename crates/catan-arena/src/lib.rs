@@ -19,6 +19,7 @@ pub mod game;
 pub mod osp;
 pub mod policy;
 pub mod rating;
+pub mod runner;
 pub mod seed;
 pub mod sprt;
 pub mod stats;

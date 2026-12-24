@@ -38,6 +38,14 @@ fn prompt(phase: Phase) -> &'static str {
     }
 }
 
+/// `{name: count}`, zero counts included.
+fn named(names: &[&str], counts: &[u8]) -> serde_json::Map<String, Value> {
+    let pairs = names.iter().zip(counts);
+    pairs
+        .map(|(name, &n)| ((*name).to_string(), json!(n)))
+        .collect()
+}
+
 /// The state as `seat` sees it, or in full when `seat` is `None` (`truth`).
 pub fn encode(table: &Table, seat: Option<u8>) -> Value {
     let s = &table.state;
@@ -46,20 +54,8 @@ pub fn encode(table: &Table, seat: Option<u8>) -> Value {
             let ps = &s.players[p];
             let shown = seat.is_none_or(|me| me as usize == p);
             let hidden_vp = ps.devs[VICTORY_POINT as usize];
-            let hand: Value = shown
-                .then(|| {
-                    (0..N_RESOURCES)
-                        .map(|r| (sgn::RESOURCE_NAMES[r].to_string(), json!(ps.hand[r])))
-                        .collect::<serde_json::Map<_, _>>()
-                })
-                .into();
-            let development: Value = shown
-                .then(|| {
-                    (0..N_DEV_KINDS)
-                        .map(|k| (sgn::DEV_NAMES[k].to_string(), json!(ps.devs[k])))
-                        .collect::<serde_json::Map<_, _>>()
-                })
-                .into();
+            let hand = shown.then(|| named(&sgn::RESOURCE_NAMES, &ps.hand));
+            let development = shown.then(|| named(&sgn::DEV_NAMES, &ps.devs));
             json!({
                 "seat": p,
                 "public_vp": ps.vps - hidden_vp,
@@ -102,9 +98,7 @@ pub fn encode(table: &Table, seat: Option<u8>) -> Value {
         }
     }
 
-    let mut bank: serde_json::Map<String, Value> = (0..N_RESOURCES)
-        .map(|r| (sgn::RESOURCE_NAMES[r].to_string(), json!(s.bank[r])))
-        .collect();
+    let mut bank = named(&sgn::RESOURCE_NAMES, &s.bank);
     let deck: u32 = s.dev_deck.iter().map(|&n| n as u32).sum();
     bank.insert("development".into(), json!(deck));
 
@@ -215,13 +209,10 @@ pub fn decode(
     let mut devs = [[0u8; N_DEV_KINDS]; N_PLAYERS];
     let mut unseen_cards = BANK_START;
     let mut unseen_devs = DEV_DECK_START;
-    let mut deck_total = 0u32;
+    let deck_total = view["bank"]["development"].as_u64().map_or(0, |n| n as u32);
     for (r, unseen) in unseen_cards.iter_mut().enumerate() {
-        let banked = count(&view["bank"][sgn::RESOURCE_NAMES[r]], "bank")?;
-        *unseen = unseen.saturating_sub(banked);
-    }
-    if let Some(n) = view["bank"]["development"].as_u64() {
-        deck_total = n as u32;
+        s.bank[r] = count(&view["bank"][sgn::RESOURCE_NAMES[r]], "bank")?;
+        *unseen = unseen.saturating_sub(s.bank[r]);
     }
 
     for (p, player) in players.iter().enumerate() {
@@ -284,9 +275,6 @@ pub fn decode(
         left -= 1;
     }
     s.dev_deck = unseen_devs;
-    for r in 0..N_RESOURCES {
-        s.bank[r] = count(&view["bank"][sgn::RESOURCE_NAMES[r]], "bank")?;
-    }
 
     s.robber = sgn::hex_id(&view["robber"]).ok_or("state: robber off the board")?;
     s.current = seat_of(&view["current"])? as u8;

@@ -14,10 +14,12 @@
 use std::time::Duration;
 
 use catan_core::action::*;
+use catan_core::legal::{LegalActions, flag};
 use catan_core::policy::Policy;
-use catan_core::rules::{self, production};
+use catan_core::rules::{self, frontier, production};
 use catan_core::state::{N_PLAYERS, SETUP_TURNS, flags};
 use catan_core::{Action, Board, GameState, Phase};
+use serde_json::{Value, json};
 
 use crate::osp::{self, Remote};
 use crate::seed::{Stream, derive};
@@ -65,6 +67,21 @@ impl<'a> Table<'a> {
     pub fn turns(&self) -> u16 {
         self.state.turn.saturating_sub(SETUP_TURNS)
     }
+}
+
+/// The legal actions under the arena's ruleset, which declares `road_building:
+/// forced`: the card needs a road left and a place for it. `catan-core` offers
+/// it without either.
+pub fn legal(s: &GameState) -> LegalActions {
+    let mut la = rules::generate(s);
+    let card = 1 << flag::PLAY_ROAD_BUILDING;
+    let p = s.current as usize;
+    if la.flags & card != 0
+        && (s.players[p].roads_left() == 0 || frontier::road_frontier(s, p) == 0)
+    {
+        la.flags &= !card;
+    }
+    la
 }
 
 /// What `rules::apply` does for `K_ROLL`, with the sum given from outside.
@@ -129,11 +146,36 @@ pub struct GameRecord {
     pub actions: u32,
     pub failures: Vec<SeatFailure>,
     pub timing: [SeatTiming; N_PLAYERS],
+    /// Seats whose agent was handed every hand (`needs: truth`).
+    pub open_hand: [bool; N_PLAYERS],
 }
 
 impl GameRecord {
     pub fn truncated(&self) -> bool {
         self.winner.is_none() && self.failures.is_empty()
+    }
+
+    /// Which seats failed.
+    pub fn failed(&self) -> [bool; N_PLAYERS] {
+        std::array::from_fn(|seat| self.failures.iter().any(|f| f.seat as usize == seat))
+    }
+
+    /// The fields every `--out` line carries.
+    pub fn to_json(&self) -> Value {
+        let failures: Vec<Value> = self
+            .failures
+            .iter()
+            .map(|f| json!({"seat": f.seat, "n": f.n, "code": f.code, "message": f.message}))
+            .collect();
+        json!({
+            "winner": self.winner,
+            "vp": self.vp,
+            "turns": self.turns,
+            "moves": self.moves,
+            "actions": self.actions,
+            "open_hand": self.open_hand,
+            "failures": failures,
+        })
     }
 }
 
@@ -170,6 +212,9 @@ pub fn play<P: Policy>(
         actions: 0,
         failures: Vec::new(),
         timing: Default::default(),
+        open_hand: std::array::from_fn(
+            |seat| matches!(&players[seat], Player::Remote(r) if r.open_hand()),
+        ),
     };
 
     for (seat, player) in players.iter_mut().enumerate() {
@@ -180,11 +225,16 @@ pub fn play<P: Policy>(
         }
     }
 
+    let observed = players
+        .iter()
+        .any(|p| matches!(p, Player::Remote(r) if r.observes()));
+    let mut played = Vec::new();
+
     while record.failures.is_empty() && table.state.phase != Phase::GameOver {
         if table.turns() >= options.turn_limit || record.actions >= catan_core::sim::MAX_ACTIONS {
             break;
         }
-        let la = rules::generate(&table.state);
+        let mut la = legal(&table.state);
         // A road building card with nowhere to go is no move in the protocol.
         if la.count() == 1 && la.select(0).kind() == K_SKIP {
             table.apply(la.select(0));
@@ -194,15 +244,11 @@ pub fn play<P: Policy>(
 
         let seat = table.state.current;
         let n = record.moves;
-        let observed = players
-            .iter()
-            .any(|p| matches!(p, Player::Remote(r) if r.observes()));
         let before = observed.then(|| table.clone());
-        let mut played = Vec::new();
+        played.clear();
 
         match &mut players[seat as usize] {
             Player::Local(policy) => loop {
-                let la = rules::generate(&table.state);
                 let counts = la.counts();
                 let choices = catan_core::legal::total(&counts);
                 let k = if choices == 1 {
@@ -220,6 +266,7 @@ pub fn play<P: Policy>(
                 if !mid_move(&table.state, seat, action) {
                     break;
                 }
+                la = legal(&table.state);
             },
             Player::Remote(remote) => {
                 match remote.decide(n, &table, options, &mut record.timing[seat as usize]) {
@@ -261,13 +308,15 @@ pub fn play<P: Policy>(
         *vp = table.state.players[seat].vps;
     }
 
-    let result = osp::result_record(seed, &record, players);
-    for (viewer, player) in players.iter_mut().enumerate() {
-        // After its own failure an agent hears nothing more of the game.
-        if let Player::Remote(remote) = player
-            && !record.failures.iter().any(|f| f.seat as usize == viewer)
-        {
-            remote.after(viewer as u8, &table, &record, &result);
+    if players.iter().any(|p| matches!(p, Player::Remote(_))) {
+        let result = osp::result_record(seed, &record, players);
+        for (viewer, player) in players.iter_mut().enumerate() {
+            // After its own failure an agent hears nothing more of the game.
+            if let Player::Remote(remote) = player
+                && !record.failures.iter().any(|f| f.seat as usize == viewer)
+            {
+                remote.after(viewer as u8, &table, &record, &result);
+            }
         }
     }
     record
@@ -316,6 +365,28 @@ mod tests {
         let record = play("t", 1, &board, &mut players(BuiltinKind::Random), options);
         assert!(record.truncated());
         assert_eq!(record.turns, 5);
+    }
+
+    #[test]
+    fn road_building_is_not_offered_without_a_road_to_place() {
+        let board = benchmark_board(1);
+        let mut s = GameState::new(1, &board);
+        let mut policy = BuiltinKind::Random.build(1);
+        while s.phase != Phase::Main {
+            let la = rules::generate(&s);
+            let k = policy.choose(&s, &board, &la, la.count());
+            rules::apply(&mut s, &board, la.select(k));
+        }
+        let me = s.current as usize;
+        s.players[me].devs[catan_core::cards::ROAD_BUILDING as usize] = 1;
+        let offered = |s: &GameState| legal(s).flags & (1 << flag::PLAY_ROAD_BUILDING) != 0;
+        assert!(offered(&s));
+        // All fifteen pieces on the board.
+        let mut edges = 0..catan_core::topology::N_EDGES;
+        while s.players[me].roads_left() > 0 {
+            s.players[me].roads |= 1 << edges.next().expect("an edge for each piece");
+        }
+        assert!(!offered(&s));
     }
 
     /// `resolve_roll` repeats a piece of the engine, so hold it to the engine:

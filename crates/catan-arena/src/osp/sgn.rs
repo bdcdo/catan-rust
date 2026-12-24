@@ -8,11 +8,13 @@
 use std::sync::LazyLock;
 
 use catan_core::Board;
-use catan_core::board::{GENERIC_PORT, N_PORT_KINDS};
+use catan_core::board::N_PORT_KINDS;
 use catan_core::cards::*;
 use catan_core::topology::coords::{CORNER_OFFSETS, hex_center};
 use catan_core::topology::*;
 use serde_json::{Value, json};
+
+use crate::board::set_harbors;
 
 pub type Hex = (i8, i8);
 pub type Intersection = [Hex; 3];
@@ -78,49 +80,25 @@ static GEOMETRY: LazyLock<Geometry> = LazyLock::new(|| {
 });
 
 pub fn hex(h: u8) -> Value {
-    let (q, r) = HEX_COORDS[h as usize];
-    json!([q, r])
+    json!(HEX_COORDS[h as usize])
 }
 
 pub fn intersection(v: u8) -> Value {
-    json!(
-        GEOMETRY.intersections[v as usize]
-            .iter()
-            .map(|&(q, r)| [q, r])
-            .collect::<Vec<_>>()
-    )
+    json!(GEOMETRY.intersections[v as usize])
 }
 
 pub fn path(e: u8) -> Value {
-    let ends: Vec<Vec<[i8; 2]>> = GEOMETRY.paths[e as usize]
-        .iter()
-        .map(|i| i.iter().map(|&(q, r)| [q, r]).collect())
-        .collect();
-    json!(ends)
+    json!(GEOMETRY.paths[e as usize])
 }
 
 fn read_hex(v: &Value) -> Option<Hex> {
-    let pair = v.as_array()?;
-    if pair.len() != 2 {
-        return None;
-    }
-    let q = i8::try_from(pair[0].as_i64()?).ok()?;
-    let r = i8::try_from(pair[1].as_i64()?).ok()?;
-    Some((q, r))
+    serde_json::from_value(v.clone()).ok()
 }
 
 fn read_triple(v: &Value) -> Option<Intersection> {
-    let hexes = v.as_array()?;
-    if hexes.len() != 3 {
-        return None;
-    }
-    let mut out = [
-        read_hex(&hexes[0])?,
-        read_hex(&hexes[1])?,
-        read_hex(&hexes[2])?,
-    ];
-    out.sort_unstable();
-    Some(out)
+    let mut hexes: Intersection = serde_json::from_value(v.clone()).ok()?;
+    hexes.sort_unstable();
+    Some(hexes)
 }
 
 /// The land hex at these coordinates.
@@ -138,11 +116,8 @@ pub fn intersection_id(v: &Value) -> Option<u8> {
 
 /// The path between these two intersections, in any order.
 pub fn path_id(v: &Value) -> Option<u8> {
-    let ends = v.as_array()?;
-    if ends.len() != 2 {
-        return None;
-    }
-    let mut at = [read_triple(&ends[0])?, read_triple(&ends[1])?];
+    let [a, b]: [Value; 2] = serde_json::from_value(v.clone()).ok()?;
+    let mut at = [read_triple(&a)?, read_triple(&b)?];
     at.sort();
     let found = GEOMETRY.paths.iter().position(|&p| p == at);
     found.map(|e| e as u8)
@@ -261,13 +236,9 @@ pub fn read_board(v: &Value) -> Result<Board, String> {
     }
     // `Board` keeps its harbors in coastline order.
     harbors.sort_unstable();
-    let mut board = Board::new(hex_resource, numbers, [GENERIC_PORT; N_PORTS]);
-    board.port_masks = [0; N_PORT_KINDS];
-    for (i, &(_, edge, kind)) in harbors.iter().enumerate() {
-        board.port_edges[i] = edge;
-        board.port_kind[i] = kind;
-        board.port_masks[kind as usize] |= EDGE_END_MASK[edge as usize];
-    }
+    let kinds = std::array::from_fn(|i| harbors[i].2);
+    let mut board = Board::new(hex_resource, numbers, kinds);
+    set_harbors(&mut board, std::array::from_fn(|i| harbors[i].1));
     Ok(board)
 }
 

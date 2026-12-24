@@ -35,8 +35,9 @@ public, its own cards, and whatever can be counted from public events. It may no
 read opponents' cards, the deck, or future dice.
 
 - **External agents** with `needs: view` get exactly this.
-- **External agents** with `needs: truth` see every hand. Label their results
-  *open hand*.
+- **External agents** with `needs: truth` see every hand. Their results are
+  *open hand*: the report says so, and each `--out` line has an `open_hand`
+  flag per seat.
 - **In-process policies** are handed the whole `GameState`; `catan-obs` gives
   the view they should read instead. The built-ins (`random`, `weighted`) read
   neither. A policy that reads hidden cards is *open hand*, and **no open-hand
@@ -89,8 +90,8 @@ finishing order. **The test and the ranking use wins**, because winning is the
 goal of the game. The finishing-order rating is a diagnostic.
 
 For reference, `weighted` against `random` over 2,500 boards (10,000 games,
-`--seed 2026`): win rate 46.4%, by board [45.6, 47.1], Wilson [45.4, 47.3],
-Elo from wins +166, finishing-order rating +108.
+`--seed 2026`): win rate 46.3%, by board [45.5, 47.0], Wilson [45.3, 47.3],
+Elo from wins +165, finishing-order rating +106.
 
 ## The significance test
 
@@ -197,8 +198,13 @@ catan-arena duel --candidate 'osp:python open_seat_agent.py --bot AB:2 --needs t
 catan-arena agent --policy weighted
 ```
 
+The text after `osp:` runs through `sh`. A single program takes the shell's
+place; in a chain such as `cd bots && exec ./agent`, write `exec` before the
+agent so that the arena can stop it.
+
 The arena referees the `standard` preset with `player_trading: none`,
-`robber_victims: with_cards`, `road_building: forced` and `turn_limit`. One
+`robber_victims: with_cards`, `road_building: forced` and `turn_limit`, to
+built-in and external seats alike. One
 difference has no option to declare it: after a seven, seats discard starting
 from the player on turn, not from the lowest seat.
 

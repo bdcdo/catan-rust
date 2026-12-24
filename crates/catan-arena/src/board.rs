@@ -22,14 +22,19 @@ pub fn harbor_edge(i: usize) -> u8 {
     COASTLINE[CLASSIC_HARBOR_COAST[i]]
 }
 
+/// Put the harbors, in the order of `port_kind`, on `edges`.
+pub(crate) fn set_harbors(board: &mut Board, edges: [u8; N_PORTS]) {
+    board.port_edges = edges;
+    board.port_masks = [0; N_PORT_KINDS];
+    for (&edge, &kind) in edges.iter().zip(&board.port_kind) {
+        board.port_masks[kind as usize] |= EDGE_END_MASK[edge as usize];
+    }
+}
+
 /// The board of the benchmark protocol for `seed`.
 pub fn benchmark_board(seed: u64) -> Board {
     let mut board = Board::shuffled(seed);
-    board.port_edges = core::array::from_fn(harbor_edge);
-    board.port_masks = [0; N_PORT_KINDS];
-    for (&edge, &kind) in board.port_edges.iter().zip(&board.port_kind) {
-        board.port_masks[kind as usize] |= EDGE_END_MASK[edge as usize];
-    }
+    set_harbors(&mut board, core::array::from_fn(harbor_edge));
     board
 }
 

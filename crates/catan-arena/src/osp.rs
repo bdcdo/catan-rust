@@ -12,8 +12,8 @@ pub mod sgn;
 pub mod view;
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use catan_core::action::*;
@@ -77,35 +77,53 @@ pub trait Channel: Send {
 /// An agent process, spoken to over its standard input and output.
 pub struct ProcessChannel {
     child: Child,
-    stdin: Option<ChildStdin>,
-    lines: Receiver<String>,
+    /// Lines for the thread that writes them, so that an agent that stops
+    /// reading cannot block the referee.
+    input: Option<Sender<String>>,
+    /// The JSON objects it printed; any other line is its logging.
+    messages: Receiver<Value>,
 }
 
 impl ProcessChannel {
     /// Start `command` through the shell. Its standard error stays on ours.
+    ///
+    /// The shell replaces itself with a single program, so killing the child
+    /// kills the agent. In a chain of commands, write `exec` before the last.
     pub fn spawn(command: &str) -> std::io::Result<ProcessChannel> {
         let mut child = Command::new("sh")
             .arg("-c")
-            // `exec`, so that killing the child kills the agent and not a shell.
-            .arg(format!("exec {command}"))
+            .arg(command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take().expect("piped");
-        let (tx, lines) = channel();
+        let mut stdin = child.stdin.take().expect("piped");
+        let (input, lines) = channel::<String>();
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                if tx.send(line).is_err() {
+            for line in lines {
+                let written = stdin.write_all(line.as_bytes());
+                if written.and_then(|()| stdin.flush()).is_err() {
                     break;
                 }
             }
         });
+        let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
+        let (tx, messages) = channel();
+        std::thread::spawn(move || {
+            // Bytes, not `lines()`: logging need not be valid UTF-8.
+            let mut line = Vec::new();
+            while stdout.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                if let Ok(message @ Value::Object(_)) = serde_json::from_slice(&line)
+                    && tx.send(message).is_err()
+                {
+                    break;
+                }
+                line.clear();
+            }
+        });
         Ok(ProcessChannel {
             child,
-            stdin,
-            lines,
+            input: Some(input),
+            messages,
         })
     }
 }
@@ -113,38 +131,30 @@ impl ProcessChannel {
 impl Channel for ProcessChannel {
     fn send(&mut self, message: &Value) -> Result<(), Failure> {
         let gone = || Failure::referee("ended", "the agent stopped reading");
-        let stdin = self.stdin.as_mut().ok_or_else(gone)?;
-        writeln!(stdin, "{message}")
-            .and_then(|()| stdin.flush())
-            .map_err(|_| gone())
+        let input = self.input.as_ref().ok_or_else(gone)?;
+        input.send(format!("{message}\n")).map_err(|_| gone())
     }
 
     fn receive(&mut self, limit: Duration) -> Result<Value, Failure> {
-        let deadline = Instant::now() + limit;
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match self.lines.recv_timeout(left) {
-                // Lines that are not a JSON object are an agent's logging.
-                Ok(line) => {
-                    if let Ok(message @ Value::Object(_)) = serde_json::from_str(&line) {
-                        return Ok(message);
-                    }
-                }
-                Err(RecvTimeoutError::Timeout) => {
-                    return Err(Failure::referee("timeout", "no answer in time"));
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err(Failure::referee("ended", "the agent closed its output"));
-                }
-            }
+        let timeout = || Failure::referee("timeout", "no answer in time");
+        // A spent limit is a timeout even with messages queued, or an agent
+        // that never stops talking would hold the referee for ever.
+        if limit.is_zero() {
+            return Err(timeout());
         }
+        self.messages.recv_timeout(limit).map_err(|e| match e {
+            RecvTimeoutError::Timeout => timeout(),
+            RecvTimeoutError::Disconnected => {
+                Failure::referee("ended", "the agent closed its output")
+            }
+        })
     }
 }
 
 impl Drop for ProcessChannel {
     fn drop(&mut self) {
         // Closing its input asks it to leave; kill it if it does not.
-        self.stdin = None;
+        self.input = None;
         for _ in 0..100 {
             if !matches!(self.child.try_wait(), Ok(None)) {
                 return;
@@ -194,8 +204,9 @@ impl Remote {
         remote
     }
 
-    pub fn name(&self) -> &str {
-        &self.name
+    /// Whether the agent is handed every hand.
+    pub fn open_hand(&self) -> bool {
+        self.needs == Needs::Truth
     }
 
     pub fn observes(&self) -> bool {
@@ -533,16 +544,16 @@ impl<P: Policy, F: FnMut(u64) -> P> AgentSession<P, F> {
     pub fn handle(&mut self, message: &Value) -> Option<Value> {
         let game_id = &message["game_id"];
         let n = &message["n"];
-        let failure = |code: &str, text: String, detail: Value| {
+        let failure = |code: &str, text: String| {
             Some(json!({
                 "type": "failure", "game_id": game_id, "n": n,
-                "code": code, "message": text, "detail": detail,
+                "code": code, "message": text, "detail": null,
             }))
         };
         match message["type"].as_str() {
             Some("handshake") => {
                 if message["protocol"] != PROTOCOL || message["version"] != VERSION {
-                    return failure("version", "this agent speaks osp 2".into(), Value::Null);
+                    return failure("version", "this agent speaks osp 2".into());
                 }
                 // `catanatron` too: the agent only ever picks from the listed
                 // moves, so it needs no rule of its own to play it.
@@ -556,14 +567,14 @@ impl<P: Policy, F: FnMut(u64) -> P> AgentSession<P, F> {
                 self.game = None;
                 if message["players"] != N_PLAYERS {
                     let text = "this agent plays four-player games".into();
-                    return failure("unsupported", text, Value::Null);
+                    return failure("unsupported", text);
                 }
                 let board = match sgn::read_board(&message["board"]) {
                     Ok(board) => board,
-                    Err(e) => return failure("unsupported", e, Value::Null),
+                    Err(e) => return failure("unsupported", e),
                 };
                 let Some(id) = game_id.as_str() else {
-                    return failure("malformed", "before without game_id".into(), Value::Null);
+                    return failure("malformed", "before without game_id".into());
                 };
                 let seed = message["seed"].as_u64().unwrap_or(0);
                 let seat = message["seat"].as_u64().unwrap_or(0);
@@ -578,24 +589,24 @@ impl<P: Policy, F: FnMut(u64) -> P> AgentSession<P, F> {
             }
             Some("decide") => {
                 let Some(game) = self.game.as_mut().filter(|g| *game_id == g.id) else {
-                    return failure("internal", "decide outside a game".into(), Value::Null);
+                    return failure("internal", "decide outside a game".into());
                 };
                 let Some(legal) = message["legal"].as_array() else {
-                    return failure("malformed", "decide without legal".into(), Value::Null);
+                    return failure("malformed", "decide without legal".into());
                 };
                 if message["state"].is_null() {
-                    return failure("malformed", "decide without state".into(), Value::Null);
+                    return failure("malformed", "decide without state".into());
                 }
                 let state = match view::decode(&message["state"], &game.board, legal, &mut game.rng)
                 {
                     Ok(state) => state,
-                    Err(e) => return failure("malformed", e, Value::Null),
+                    Err(e) => return failure("malformed", e),
                 };
                 match moves::choose(&mut game.policy, &state, &game.board, legal) {
                     Some(at) => Some(json!({
                         "type": "decide", "game_id": game.id, "n": n, "action": legal[at],
                     })),
-                    None => failure("malformed", "no legal move".into(), Value::Null),
+                    None => failure("malformed", "no legal move".into()),
                 }
             }
             Some("after" | "failure") => {
@@ -864,6 +875,37 @@ mod tests {
             .unwrap();
         assert_eq!(actions[0].kind(), K_BUILD_SETTLEMENT);
         assert_eq!(remote.resyncs, 1);
+    }
+
+    #[test]
+    fn an_agent_that_stops_reading_cannot_block_the_referee() {
+        let mut channel = ProcessChannel::spawn("exec sleep 30").unwrap();
+        // Far more than a pipe holds.
+        let message = json!({"type": "step", "padding": "x".repeat(1 << 16)});
+        for _ in 0..64 {
+            channel.send(&message).unwrap();
+        }
+        let failure = channel.receive(Duration::from_millis(50)).unwrap_err();
+        assert_eq!(failure.code, "timeout");
+    }
+
+    #[test]
+    fn logging_of_any_bytes_is_skipped() {
+        let command = r#"printf 'log \377\n{"a":1}\n'"#;
+        let mut channel = ProcessChannel::spawn(command).unwrap();
+        assert_eq!(channel.receive(Duration::from_secs(10)).unwrap()["a"], 1);
+    }
+
+    #[test]
+    fn a_command_may_set_variables_and_chain() {
+        for command in [
+            r#"A=1 printenv A >/dev/null && echo '{"a":1}'"#,
+            r#"cd / && exec echo '{"a":1}'"#,
+        ] {
+            let mut channel = ProcessChannel::spawn(command).unwrap();
+            let message = channel.receive(Duration::from_secs(10)).unwrap();
+            assert_eq!(message["a"], 1, "{command}");
+        }
     }
 
     #[test]

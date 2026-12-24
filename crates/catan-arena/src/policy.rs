@@ -129,6 +129,15 @@ impl AgentSpec {
     }
 }
 
+impl std::fmt::Display for AgentSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            AgentSpec::Builtin(kind) => f.write_str(kind.name()),
+            AgentSpec::Osp(command) => write!(f, "osp:{command}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

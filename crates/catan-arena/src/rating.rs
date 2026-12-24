@@ -7,6 +7,8 @@
 //! Tied places (losers often finish level on points) count as every order of the
 //! tied seats, each with an equal share of the game.
 
+use catan_core::state::N_PLAYERS;
+
 /// A finishing order, best first; each group is a tie. Entries are player
 /// indices, and one player may fill several seats of a table.
 pub type Ranking = Vec<Vec<usize>>;
@@ -14,6 +16,97 @@ pub type Ranking = Vec<Vec<usize>>;
 /// Weight of each of the two virtual head-to-head results between every pair of
 /// players. It keeps the rating of an unbeaten player finite.
 const PRIOR: f64 = 0.5;
+
+/// `seats` best first by victory points, equal points tied. `player[seat]`
+/// names who sat where.
+pub(crate) fn by_points(
+    seats: impl Iterator<Item = usize>,
+    vp: &[u8; N_PLAYERS],
+    player: &[usize; N_PLAYERS],
+) -> Ranking {
+    let mut seats: Vec<usize> = seats.collect();
+    seats.sort_by_key(|&s| std::cmp::Reverse(vp[s]));
+    let ties = seats.chunk_by(|&a, &b| vp[a] == vp[b]);
+    ties.map(|tie| {
+        let mut group: Vec<usize> = tie.iter().map(|&s| player[s]).collect();
+        group.sort_unstable();
+        group
+    })
+    .collect()
+}
+
+/// The winner, then the others by victory points.
+pub(crate) fn finishing_order(
+    winner: u8,
+    vp: &[u8; N_PLAYERS],
+    player: &[usize; N_PLAYERS],
+) -> Ranking {
+    let winner = winner as usize;
+    let mut groups = vec![vec![player[winner]]];
+    groups.extend(by_points(
+        (0..N_PLAYERS).filter(|&s| s != winner),
+        vp,
+        player,
+    ));
+    groups
+}
+
+/// `player`'s share of each place, ties splitting the places they cover.
+pub(crate) fn placements(ranking: &Ranking, player: usize) -> [f64; N_PLAYERS] {
+    let mut out = [0.0; N_PLAYERS];
+    let mut place = 0;
+    for group in ranking {
+        let mine = group.iter().filter(|&&p| p == player).count();
+        for slot in &mut out[place..place + group.len()] {
+            *slot += mine as f64 / group.len() as f64;
+        }
+        place += group.len();
+    }
+    out
+}
+
+/// The finishing orders of a run, board by board, to refit the ratings on
+/// resampled boards.
+#[derive(Default)]
+pub(crate) struct BoardRankings {
+    distinct: Vec<Ranking>,
+    /// Which of `distinct` each board produced.
+    boards: Vec<Vec<usize>>,
+}
+
+impl BoardRankings {
+    pub fn push(&mut self, rankings: impl IntoIterator<Item = Ranking>) {
+        let board = rankings
+            .into_iter()
+            .map(|ranking| {
+                let known = self.distinct.iter().position(|r| *r == ranking);
+                known.unwrap_or_else(|| {
+                    self.distinct.push(ranking);
+                    self.distinct.len() - 1
+                })
+            })
+            .collect();
+        self.boards.push(board);
+    }
+
+    /// [`fit`] over the games of the `drawn` boards.
+    pub fn fit(&self, players: usize, drawn: &[usize], anchor: usize) -> Vec<f64> {
+        let mut weight = vec![0.0; self.distinct.len()];
+        for &board in drawn {
+            for &r in &self.boards[board] {
+                weight[r] += 1.0;
+            }
+        }
+        let games: Vec<(Ranking, f64)> = self
+            .distinct
+            .iter()
+            .cloned()
+            .zip(weight)
+            .filter(|g| g.1 > 0.0)
+            .collect();
+        fit(players, &games, anchor)
+    }
+}
 
 fn orders(groups: &[Vec<usize>]) -> Vec<Vec<usize>> {
     fn permute(rest: &mut Vec<usize>, from: usize, out: &mut Vec<Vec<usize>>) {
