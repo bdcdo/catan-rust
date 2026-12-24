@@ -11,7 +11,7 @@ use catan_core::topology::{
 };
 
 use crate::format::{Arch, Error, Header, invalid};
-use crate::layers::{LayerNorm, Linear, Params, relu};
+use crate::layers::{Isa, LayerNorm, Level, Linear, Panel, Params, relu};
 
 /// One position, already encoded. Row-major: `hex` is `[19, f_hex]`, and so on.
 #[derive(Clone, Copy)]
@@ -70,9 +70,15 @@ impl Default for Output {
 pub struct Scratch {
     cur: Entities,
     next: Entities,
-    msg_a: Vec<f32>,
-    msg_b: Vec<f32>,
-    msg_c: Vec<f32>,
+    /// Messages, one matrix per kind of sender and receiver.
+    to_vertex_hex: Vec<f32>,
+    to_vertex_edge: Vec<f32>,
+    to_edge: Vec<f32>,
+    to_hex: Vec<f32>,
+    /// The three means the global node receives, then the heads' hidden layer.
+    pooled: Vec<f32>,
+    /// A layer's bias with the inputs shared by all rows folded in.
+    bias: Vec<Panel>,
 }
 
 /// One embedding per hex, vertex, edge and for the whole game.
@@ -134,6 +140,7 @@ pub struct Network {
 }
 
 /// `dst = mean of src[i] for i in ids`, over `d`-wide rows.
+#[inline(always)]
 fn mean_rows(src: &[f32], ids: impl ExactSizeIterator<Item = usize>, dst: &mut [f32]) {
     let d = dst.len();
     let scale = 1.0 / ids.len() as f32;
@@ -148,23 +155,27 @@ fn mean_rows(src: &[f32], ids: impl ExactSizeIterator<Item = usize>, dst: &mut [
     }
 }
 
-/// `out = LN(prev + relu(lin(parts)))`.
-fn residual(layer: &(Linear, LayerNorm), parts: &[&[f32]], prev: &[f32], out: &mut [f32]) {
-    layer.0.forward(parts, out);
+/// `out = LN(prev + relu(out))`, row by row.
+#[inline(always)]
+fn residual(norm: &LayerNorm, prev: &[f32], out: &mut [f32], d: usize) {
     relu(out);
     for (o, &p) in out.iter_mut().zip(prev) {
         *o += p;
     }
-    layer.1.forward(out);
+    for row in out.chunks_exact_mut(d) {
+        norm.forward(row);
+    }
 }
 
+#[inline(always)]
 pub(crate) fn corners(hex: usize) -> [usize; 6] {
     let mut mask = HEX_INTERSECTIONS[hex];
-    std::array::from_fn(|_| {
-        let v = mask.trailing_zeros() as usize;
+    let mut corners = [0; 6];
+    for corner in &mut corners {
+        *corner = mask.trailing_zeros() as usize;
         mask &= mask - 1;
-        v
-    })
+    }
+    corners
 }
 
 impl Gnn {
@@ -197,80 +208,85 @@ impl Gnn {
         }
     }
 
-    fn forward(&self, hd: &Header, obs: Observation, s: &mut Scratch, out: &mut Output) {
+    #[inline(always)]
+    fn forward(&self, isa: Isa, hd: &Header, obs: Observation, s: &mut Scratch, out: &mut Output) {
         let d = hd.width as usize;
         s.cur.resize(d);
         s.next.resize(d);
-        s.msg_a.resize(d, 0.0);
-        s.msg_b.resize(d, 0.0);
-        s.msg_c.resize(d, 0.0);
-
-        fn embed(lin: &Linear, x: &[f32], n_in: usize, out: &mut [f32], d: usize) {
-            for (row, o) in x.chunks_exact(n_in).zip(out.chunks_exact_mut(d)) {
-                lin.forward(&[row], o);
-                relu(o);
-            }
-        }
-        embed(&self.embed_hex, obs.hex, hd.f_hex as usize, &mut s.cur.h, d);
-        embed(
-            &self.embed_vertex,
-            obs.vertex,
-            hd.f_vertex as usize,
-            &mut s.cur.v,
-            d,
-        );
-        embed(
-            &self.embed_edge,
-            obs.edge,
-            hd.f_edge as usize,
-            &mut s.cur.e,
-            d,
-        );
-        embed(
-            &self.embed_global,
-            obs.global,
-            hd.f_global as usize,
-            &mut s.cur.g,
-            d,
-        );
-
+        s.to_vertex_hex.resize(N_VERTICES * d, 0.0);
+        s.to_vertex_edge.resize(N_VERTICES * d, 0.0);
+        s.to_edge.resize(N_EDGES * d, 0.0);
+        s.to_hex.resize(N_HEXES * d, 0.0);
+        s.pooled.resize(3 * d, 0.0);
         let Scratch {
             cur,
             next,
-            msg_a,
-            msg_b,
-            msg_c,
+            to_vertex_hex,
+            to_vertex_edge,
+            to_edge,
+            to_hex,
+            pooled,
+            bias,
         } = s;
 
+        for (lin, x, y) in [
+            (&self.embed_hex, obs.hex, &mut cur.h),
+            (&self.embed_vertex, obs.vertex, &mut cur.v),
+            (&self.embed_edge, obs.edge, &mut cur.e),
+            (&self.embed_global, obs.global, &mut cur.g),
+        ] {
+            lin.forward(isa, &[x], y);
+            relu(y);
+        }
+
         for block in &self.blocks {
-            for (i, o) in next.v.chunks_exact_mut(d).enumerate() {
+            for (i, (from_hex, from_edge)) in to_vertex_hex
+                .chunks_exact_mut(d)
+                .zip(to_vertex_edge.chunks_exact_mut(d))
+                .enumerate()
+            {
                 let hexes = &INTERSECTION_HEXES[i][..INTERSECTION_HEX_COUNT[i] as usize];
-                mean_rows(&cur.h, hexes.iter().map(|&h| h as usize), msg_a);
+                mean_rows(&cur.h, hexes.iter().map(|&h| h as usize), from_hex);
                 let edges = &INTERSECTION_EDGES[i][..INTERSECTION_DEGREE[i] as usize];
-                mean_rows(&cur.e, edges.iter().map(|&e| e as usize), msg_b);
-                let me = &cur.v[i * d..(i + 1) * d];
-                residual(&block.vertex, &[me, msg_a, msg_b, &cur.g], me, o);
+                mean_rows(&cur.e, edges.iter().map(|&e| e as usize), from_edge);
             }
-            for (k, o) in next.e.chunks_exact_mut(d).enumerate() {
+            for (k, o) in to_edge.chunks_exact_mut(d).enumerate() {
                 let (a, b) = EDGE_ENDS[k];
-                mean_rows(&cur.v, [a as usize, b as usize].into_iter(), msg_a);
-                let me = &cur.e[k * d..(k + 1) * d];
-                residual(&block.edge, &[me, msg_a, &cur.g], me, o);
+                mean_rows(&cur.v, [a as usize, b as usize].into_iter(), o);
             }
-            for (j, o) in next.h.chunks_exact_mut(d).enumerate() {
-                mean_rows(&cur.v, corners(j).into_iter(), msg_a);
-                let me = &cur.h[j * d..(j + 1) * d];
-                residual(&block.hex, &[me, msg_a, &cur.g], me, o);
+            for (j, o) in to_hex.chunks_exact_mut(d).enumerate() {
+                mean_rows(&cur.v, corners(j).into_iter(), o);
             }
-            mean_rows(&cur.v, 0..N_VERTICES, msg_a);
-            mean_rows(&cur.e, 0..N_EDGES, msg_b);
-            mean_rows(&cur.h, 0..N_HEXES, msg_c);
-            residual(
-                &block.global,
-                &[&cur.g, msg_a, msg_b, msg_c],
+            let (from_v, rest) = pooled.split_at_mut(d);
+            let (from_e, from_h) = rest.split_at_mut(d);
+            mean_rows(&cur.v, 0..N_VERTICES, from_v);
+            mean_rows(&cur.e, 0..N_EDGES, from_e);
+            mean_rows(&cur.h, 0..N_HEXES, from_h);
+
+            // `g` is the last input of every node's update and the same for
+            // all of them, so its share goes into the bias once per layer.
+            let (lin, norm) = &block.vertex;
+            lin.forward_shared(
+                isa,
+                &[&cur.v, to_vertex_hex, to_vertex_edge],
                 &cur.g,
-                &mut next.g,
+                bias,
+                &mut next.v,
             );
+            residual(norm, &cur.v, &mut next.v, d);
+
+            let (lin, norm) = &block.edge;
+            lin.forward_shared(isa, &[&cur.e, to_edge], &cur.g, bias, &mut next.e);
+            residual(norm, &cur.e, &mut next.e, d);
+
+            let (lin, norm) = &block.hex;
+            lin.forward_shared(isa, &[&cur.h, to_hex], &cur.g, bias, &mut next.h);
+            residual(norm, &cur.h, &mut next.h, d);
+
+            let (lin, norm) = &block.global;
+            lin.forward(isa, &[&cur.g, from_v, from_e, from_h], &mut next.g);
+            residual(norm, &cur.g, &mut next.g, d);
+
             std::mem::swap(cur, next);
         }
 
@@ -278,27 +294,25 @@ impl Gnn {
         let (cities, rest) = rest.split_at_mut(N_VERTICES);
         let (roads, rest) = rest.split_at_mut(N_EDGES);
         let (robber, global) = rest.split_at_mut(N_HEXES);
-        for (i, row) in cur.v.chunks_exact(d).enumerate() {
-            let mut two = [0.0; 2];
-            self.vertex_policy.forward(&[row], &mut two);
-            settlements[i] = two[0];
-            cities[i] = two[1];
+        let mut pairs = [0.0; 2 * N_VERTICES];
+        self.vertex_policy.forward(isa, &[&cur.v], &mut pairs);
+        for ((pair, s), c) in pairs.as_chunks::<2>().0.iter().zip(settlements).zip(cities) {
+            [*s, *c] = *pair;
         }
-        for (row, o) in cur.e.chunks_exact(d).zip(roads.chunks_exact_mut(1)) {
-            self.edge_policy.forward(&[row], o);
-        }
-        for (row, o) in cur.h.chunks_exact(d).zip(robber.chunks_exact_mut(1)) {
-            self.hex_policy.forward(&[row], o);
-        }
-        self.global_policy.forward(&[&cur.g], global);
+        self.edge_policy.forward(isa, &[&cur.e], roads);
+        self.hex_policy.forward(isa, &[&cur.h], robber);
+        self.global_policy.forward(isa, &[&cur.g], global);
 
-        self.value.0.forward(&[&cur.g], msg_a);
-        relu(msg_a);
-        self.value.1.forward(&[msg_a], &mut out.value);
         out.aux.resize(hd.aux_dim as usize, 0.0);
-        self.aux.0.forward(&[&cur.g], msg_a);
-        relu(msg_a);
-        self.aux.1.forward(&[msg_a], &mut out.aux);
+        let hidden = &mut pooled[..d];
+        for ((first, second), y) in [
+            (&self.value, &mut out.value[..]),
+            (&self.aux, &mut out.aux[..]),
+        ] {
+            first.forward(isa, &[&cur.g], hidden);
+            relu(hidden);
+            second.forward(isa, &[hidden], y);
+        }
     }
 }
 
@@ -315,24 +329,30 @@ impl Mlp {
         }
     }
 
-    fn forward(&self, hd: &Header, obs: Observation, s: &mut Scratch, out: &mut Output) {
+    #[inline(always)]
+    fn forward(&self, isa: Isa, hd: &Header, obs: Observation, s: &mut Scratch, out: &mut Output) {
         let d = hd.width as usize;
         s.cur.g.resize(d, 0.0);
         s.next.g.resize(d, 0.0);
         let (cur, next) = (&mut s.cur.g, &mut s.next.g);
         for (i, lin) in self.hidden.iter().enumerate() {
             if i == 0 {
-                lin.forward(&[obs.hex, obs.vertex, obs.edge, obs.global], cur);
+                let parts = [obs.hex, obs.vertex, obs.edge, obs.global];
+                lin.forward(isa, &parts, cur);
             } else {
-                lin.forward(&[cur], next);
+                lin.forward(isa, &[cur], next);
                 std::mem::swap(cur, next);
             }
             relu(cur);
         }
-        self.policy.forward(&[cur], &mut out.policy);
-        self.value.forward(&[cur], &mut out.value);
         out.aux.resize(hd.aux_dim as usize, 0.0);
-        self.aux.forward(&[cur], &mut out.aux);
+        for (lin, y) in [
+            (&self.policy, &mut out.policy[..]),
+            (&self.value, &mut out.value[..]),
+            (&self.aux, &mut out.aux[..]),
+        ] {
+            lin.forward(isa, &[cur], y);
+        }
     }
 }
 
@@ -346,6 +366,10 @@ impl Network {
                 params.len(),
                 header.n_params()
             )));
+        }
+        // The kernel skips zero inputs, which would hide a NaN behind one.
+        if params.iter().any(|p| !p.is_finite()) {
+            return Err(invalid("non-finite weight"));
         }
         let mut reader = Params(&params);
         let body = match header.arch {
@@ -391,6 +415,12 @@ impl Network {
     /// # Panics
     /// If an observation array does not have the size the header declares.
     pub fn forward(&self, obs: Observation, scratch: &mut Scratch, out: &mut Output) {
+        self.forward_on(Isa::detect(), obs, scratch, out);
+    }
+
+    /// [`Network::forward`] with the copy compiled for `isa`. The output does
+    /// not depend on it.
+    fn forward_on(&self, isa: Isa, obs: Observation, scratch: &mut Scratch, out: &mut Output) {
         let h = &self.header;
         assert_eq!(obs.hex.len(), N_HEXES * h.f_hex as usize, "hex features");
         assert_eq!(
@@ -400,9 +430,80 @@ impl Network {
         );
         assert_eq!(obs.edge.len(), N_EDGES * h.f_edge as usize, "edge features");
         assert_eq!(obs.global.len(), h.f_global as usize, "global features");
+        match isa.level() {
+            Level::Baseline => self.forward_body(isa, obs, scratch, out),
+            // SAFETY: an `Isa` of this level means the CPU has it.
+            #[cfg(target_arch = "x86_64")]
+            Level::Avx2 => unsafe { self.forward_avx2(isa, obs, scratch, out) },
+            #[cfg(target_arch = "x86_64")]
+            Level::Avx512 => unsafe { self.forward_avx512(isa, obs, scratch, out) },
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn forward_avx2(&self, isa: Isa, obs: Observation, s: &mut Scratch, out: &mut Output) {
+        self.forward_body(isa, obs, s, out);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx512f")]
+    fn forward_avx512(&self, isa: Isa, obs: Observation, s: &mut Scratch, out: &mut Output) {
+        self.forward_body(isa, obs, s, out);
+    }
+
+    /// Everything around the matrix kernel, which `isa` also selects.
+    #[inline(always)]
+    fn forward_body(&self, isa: Isa, obs: Observation, s: &mut Scratch, out: &mut Output) {
         match &self.body {
-            Body::Mlp(m) => m.forward(h, obs, scratch, out),
-            Body::Gnn(g) => g.forward(h, obs, scratch, out),
+            Body::Mlp(m) => m.forward(isa, &self.header, obs, s, out),
+            Body::Gnn(g) => g.forward(isa, &self.header, obs, s, out),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every copy of the forward pass this CPU can run agrees to the bit.
+    #[test]
+    fn every_instruction_set_agrees() {
+        for (arch, width, layers) in [(Arch::Gnn, 64, 3), (Arch::Gnn, 21, 2), (Arch::Mlp, 72, 2)] {
+            let header = Header {
+                arch,
+                obs_schema: 0,
+                f_hex: 19,
+                f_vertex: 25,
+                f_edge: 6,
+                f_global: 190,
+                width,
+                layers,
+                aux_dim: 5,
+            };
+            let net = Network::random(header, 11).unwrap();
+            // Mostly zeros, like a real observation.
+            let input: Vec<f32> = (0..header.flat_input())
+                .map(|i| {
+                    if i % 5 == 0 {
+                        (i % 11) as f32 / 11.0
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            let obs = Observation::from_flat(&header, &input);
+            let mut scratch = Scratch::default();
+            let mut bits = |isa| -> Vec<u32> {
+                let mut out = Output::default();
+                net.forward_on(isa, obs, &mut scratch, &mut out);
+                let all = out.policy.iter().chain(&out.value).chain(&out.aux);
+                all.map(|v| v.to_bits()).collect()
+            };
+            let baseline = bits(Isa::available().next().unwrap());
+            for isa in Isa::available() {
+                assert_eq!(bits(isa), baseline, "{arch:?} {width}x{layers}, {isa:?}");
+            }
         }
     }
 }
