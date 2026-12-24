@@ -39,8 +39,7 @@ class MlxEvaluator:
     def __init__(self, path: str | Path):
         model = ctnn.load_ctnn(path)  # every check the format asks for
         self.config = c = model.config
-        shapes = F.ObsSpec(c.obs_schema, c.f_hex, c.f_vertex, c.f_edge, c.f_global).shapes()
-        self._shapes = [shapes[kind] for kind in F.OBS_KEYS[:4]]
+        self._shapes = c.input_shapes()
         sizes = [prod(shape) for shape in self._shapes]
         self.flat_dim = sum(sizes)
         self._splits = np.cumsum(sizes)[:-1].tolist()

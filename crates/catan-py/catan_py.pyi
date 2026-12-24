@@ -6,7 +6,7 @@ egocentric, `(me, +1, +2, +3)`. Everything in `info` is by absolute seat.
 """
 
 from os import PathLike
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import numpy as np
 from numpy.typing import NDArray
@@ -42,6 +42,10 @@ class Network:
         self, flat: NDArray[np.float32]
     ) -> tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float32]]:
         """Unmasked (policy [B, 296], value [B, 4], aux [B, A]) logits."""
+
+# flat [B, FLAT_DIM] float32 -> (policy [B, 296], value [B, 4], ...) float32
+# logits, unmasked, value egocentric: what Network.forward returns. B varies.
+Evaluator = Callable[[NDArray[np.float32]], Sequence[NDArray[np.float32]]]
 
 class VecEnv:
     """`num_envs` games stepped together on a rayon pool.
@@ -104,6 +108,30 @@ class VecEnv:
         """(obs, reward, done, info). `reward` is 1 when the action's seat won.
 
         An illegal action raises ValueError before any env moves.
+        """
+    def search(
+        self,
+        rows: Sequence[int] | None = None,
+        *,
+        simulations: int = 600,
+        c_puct: float | None = None,
+        evaluator: "str | PathLike[str] | Network | Evaluator | None" = None,
+        seed: int = 0,
+    ) -> NDArray[np.float32]:
+        """IS-MCTS on the pending decision of each env in `rows` (default all).
+
+        Returns [len(rows), 296] visit counts by action index; a forced decision
+        is not searched and gets all `simulations`. The games do not move. The
+        search sees what the acting seat sees and guesses the rest afresh in
+        every simulation.
+
+        `c_puct` defaults to 0.6 for the heuristic and 1.5 for a network.
+
+        `evaluator`: "heuristic" (default), a `Network` or `.ctnn` path run in
+        Rust, or an `Evaluator` called in batches from all the searched games,
+        on the calling thread. With an `Evaluator`, each row in `rows` searches
+        on a thread of its own, whatever `n_threads` says: the batch is made of
+        the games waiting on an answer.
         """
     def set_opponents(
         self,

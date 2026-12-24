@@ -17,6 +17,7 @@ rust-version = "1.94"
 license = "MIT"
 
 [workspace.dependencies]
+catan-bots = { path = "crates/catan-bots" }
 catan-core = { path = "crates/catan-core" }
 catan-nn = { path = "crates/catan-nn" }
 catan-obs = { path = "crates/catan-obs" }

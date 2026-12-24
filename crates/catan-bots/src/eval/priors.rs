@@ -11,17 +11,16 @@ use catan_core::{Action, Board, LegalActions, Phase};
 use catan_obs::ObserverView;
 
 use super::features::{bits, public};
+use super::softmax_in_place;
 use crate::chance::dice_ways;
 
 /// Priors for the actions of the seat to move, which should be the viewer.
 pub(super) fn priors(view: &ObserverView, board: &Board, la: &LegalActions) -> Vec<f32> {
-    let logits: Vec<f32> = (0..la.count())
+    let mut priors: Vec<f32> = (0..la.count())
         .map(|k| logit(view, board, la.select(k)))
         .collect();
-    let top = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let exp: Vec<f32> = logits.iter().map(|&x| (x - top).exp()).collect();
-    let sum: f32 = exp.iter().sum();
-    exp.into_iter().map(|x| x / sum).collect()
+    softmax_in_place(&mut priors);
+    priors
 }
 
 /// Dots on the number tokens around a corner: 36ths of a card per roll.

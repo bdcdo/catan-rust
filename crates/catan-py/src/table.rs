@@ -4,6 +4,8 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use catan_bots::Evaluator;
+use catan_bots::search::{MctsConfig, SoIsmctsBot};
 use catan_core::action::{ACTION_SPACE, Action};
 use catan_core::event::apply_observed;
 use catan_core::policy::{Policy, RandomPolicy};
@@ -13,7 +15,7 @@ use catan_core::{Board, GameState, LegalActions, N_PLAYERS, Phase, rng, rules};
 use catan_nn::{Arch, Header, Network, Observation, Output, Scratch};
 use catan_obs::{
     BeliefTracker, EncodeOptions, F_E, F_G, F_H, F_V, GraphObsMut, OBS_SCHEMA, ObserverView,
-    action_from_index, encode,
+    action_from_index, action_index, encode,
 };
 
 use crate::bots;
@@ -144,11 +146,10 @@ thread_local! {
     });
 }
 
-/// Encode `seat`'s view into one flat observation and its mask.
-fn encode_seat(
-    state: &GameState,
+/// Encode one seat's view into one flat observation and its mask.
+pub(crate) fn encode_view(
+    view: &ObserverView,
     board: &Board,
-    seat: u8,
     tracker: &BeliefTracker,
     best_rate_only: bool,
     obs: &mut [f32],
@@ -158,7 +159,7 @@ fn encode_seat(
     let (vertex, rest) = rest.split_at_mut(VERTEX_LEN);
     let (edge, global) = rest.split_at_mut(EDGE_LEN);
     encode(
-        &ObserverView::of(state, seat),
+        view,
         board,
         tracker,
         EncodeOptions { best_rate_only },
@@ -272,6 +273,28 @@ impl Table {
         false
     }
 
+    /// Search the pending agent decision: how often each action index was
+    /// tried. The search gets the seat's view and card counting, never the
+    /// state.
+    pub fn search<E: Evaluator>(
+        &self,
+        config: MctsConfig,
+        seed: u64,
+        evaluator: E,
+    ) -> [f32; ACTION_SPACE] {
+        let seat = self.state.current;
+        let tracker = self.trackers[seat as usize].expect("an agent seat has a tracker");
+        let mut bot = SoIsmctsBot::new(seed, evaluator).with_determinizer(tracker);
+        bot.config = config;
+        let view = ObserverView::of(&self.state, seat);
+        let visits = bot.visits(&view, &self.board, &self.legal);
+        let mut out = [0.0; ACTION_SPACE];
+        for (k, n) in visits.into_iter().enumerate() {
+            out[action_index(self.legal.select(k as u32), seat)] = n as f32;
+        }
+        out
+    }
+
     pub fn winner(&self) -> Option<u8> {
         rules::victory::winner(&self.state)
     }
@@ -286,10 +309,9 @@ impl Table {
         let tracker = self.trackers[seat as usize]
             .as_ref()
             .expect("an agent seat has a tracker");
-        encode_seat(
-            &self.state,
+        encode_view(
+            &ObserverView::of(&self.state, seat),
             &self.board,
-            seat,
             tracker,
             settings.best_rate_only,
             obs,
@@ -310,10 +332,9 @@ impl Table {
                     .as_ref()
                     .expect("a network seat has a tracker");
                 // Checkpoints play with whatever the engine allows.
-                encode_seat(
-                    &self.state,
+                encode_view(
+                    &ObserverView::of(&self.state, seat as u8),
                     &self.board,
-                    seat as u8,
                     tracker,
                     false,
                     &mut s.obs,
@@ -330,7 +351,10 @@ impl Table {
 
 #[cfg(test)]
 mod tests {
+    use catan_bots::HeuristicEvaluator;
+
     use super::*;
+    use crate::search::{Local, NetEvaluator};
 
     #[test]
     fn pick_only_returns_legal_indices() {
@@ -350,5 +374,83 @@ mod tests {
         let mut state = rng::seed_state(1);
         assert_eq!(pick(&[0.0, 3.0, 2.0], &mask, 0.0, &mut state), 1);
         assert_eq!(pick(&[0.0, 1e30, -1e30], &mask, 1.0, &mut state), 1);
+    }
+
+    /// Deal again everything the acting seat cannot see, give the dice another
+    /// seed, and let the rivals' card counters remember the new deal: the
+    /// search must answer exactly as before.
+    #[test]
+    fn search_ignores_hidden_cards() {
+        let net = Arc::new(Network::random(encoder_header(Arch::Gnn, 8, 1, 16), 3).unwrap());
+        let lineup = [Seat::Agent, Seat::Agent, Seat::Agent, Seat::Agent];
+        let settings = Settings::default();
+        let config = MctsConfig {
+            iterations: 48,
+            time_budget: None,
+            c_puct: 1.5,
+        };
+        let heuristic = HeuristicEvaluator::default;
+        let network = |t: &Table, seed| {
+            let mut broken = false;
+            let forward = Local::new(net.clone());
+            t.search(config, seed, NetEvaluator::new(forward, &mut broken))
+        };
+        let mut random = rng::seed_state(5);
+        let (mut positions, mut changed) = (0, 0);
+        for game in 0..4 {
+            let mut real = Table::new(game, &lineup, [0, 1, 2, 3], &settings);
+            let mut decisions = 0;
+            while real.advance(&settings, None) && decisions < 1200 {
+                decisions += 1;
+                if decisions % 17 == 0 {
+                    let me = real.state.current as usize;
+                    let view = ObserverView::of(&real.state, me as u8);
+                    let tracker = real.trackers[me].unwrap();
+                    let state = tracker.determinize(&view, &real.board, &mut random);
+                    let trackers = std::array::from_fn(|s| {
+                        if s == me {
+                            Some(tracker)
+                        } else {
+                            let theirs = ObserverView::of(&state, s as u8);
+                            Some(BeliefTracker::from_view(&theirs))
+                        }
+                    });
+                    positions += 1;
+                    changed += usize::from(
+                        state.players.map(|p| (p.hand, p.devs))
+                            != real.state.players.map(|p| (p.hand, p.devs)),
+                    );
+                    let other = Table {
+                        board: real.board.clone(),
+                        state,
+                        legal: real.legal,
+                        actions: real.actions,
+                        players: real.players,
+                        seats: real.seats.clone(),
+                        trackers,
+                        random: RandomPolicy::seats(game),
+                        rng: 0,
+                    };
+                    assert_eq!(
+                        real.search(config, decisions, heuristic()),
+                        other.search(config, decisions, heuristic()),
+                        "heuristic, game {game} decision {decisions}"
+                    );
+                    assert_eq!(
+                        network(&real, decisions),
+                        network(&other, decisions),
+                        "network, game {game} decision {decisions}"
+                    );
+                }
+                let k = rng::below(&mut random, real.legal.count());
+                real.apply(real.legal.select(k));
+            }
+        }
+        // Fewer than the bots' gate asks: card counting often knows a rival's
+        // whole hand, and then the new deal is the old one.
+        assert!(
+            changed > positions / 3,
+            "only {changed} of {positions} positions were actually reshuffled"
+        );
     }
 }
