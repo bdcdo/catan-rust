@@ -117,10 +117,10 @@ fn generate_inner(s: &GameState) -> LegalActions {
             //
             // The debt gate is not redundant with the phase. `apply` decrements
             // `discard_owed` and only leaves the phase at zero, so the two agree
-            // on every reachable state -- but `begin_seven` is public precisely
-            // so replay can build `Phase::Discard` from outside, and a state that
-            // arrives here with a debt of zero would otherwise be handed a legal
-            // discard and wrap the counter to 255 in release. Generating nothing
+            // on every state the engine reaches -- but the fields are public, so
+            // a state can be built by hand (a view decoded from a referee, say),
+            // and one that arrives here with a debt of zero would otherwise be
+            // handed a legal discard and wrap the counter to 255 in release. Generating nothing
             // instead turns that into `sim`'s "no legal action" assertion, which
             // names the problem.
             if s.discard_owed > 0 {
@@ -650,19 +650,9 @@ pub fn resolve_roll(s: &mut GameState, board: &Board, sum: u8) {
 }
 
 /// Open the seven: hand the first over-full seat the discard, or go straight to
-/// the robber if nobody is over the limit.
-///
-/// Public because it builds a `Phase::Discard` state from outside without
-/// naming a roll — the phase carries `discard_owed`, and a fixture that sets the
-/// phase without it is a state the engine cannot reach. Callers with dice of
-/// their own want [`resolve_roll`].
-///
-/// Being that entry point means stating what it is entitled to assume, or the
-/// unreachable state just moves: the dice are thrown, the turn is past setup, and
-/// control is with the turn owner. A seven opened out of `SetupSettlement` with
-/// `turn_flags` at zero is exactly as unreachable as a `Phase::Discard` whose
-/// `discard_owed` was written by hand.
-pub fn begin_seven(s: &mut GameState) {
+/// the robber if nobody is over the limit. [`resolve_roll`] is the way in from
+/// outside.
+fn begin_seven(s: &mut GameState) {
     debug_assert!(
         s.turn_flags & flags::ROLLED != 0,
         "the seven opens after the dice, not before"

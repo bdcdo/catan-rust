@@ -190,23 +190,6 @@ mod tests {
     }
 
     #[test]
-    fn the_scan_after_a_discarder_ends_at_the_last_seat() {
-        let b = Board::standard();
-        let mut s = GameState::new(1, &b);
-        s.turn = 10; // owner is seat 2
-        for p in 0..N_PLAYERS {
-            s.players[p].hand = [9, 0, 0, 0, 0];
-        }
-        // Order is 0, 1, 2, 3: it does not wrap back to the seats before the
-        // owner.
-        assert_eq!(next_discarder(&s), Some(0));
-        assert_eq!(next_discarder_after(&s, 0), Some(1));
-        assert_eq!(next_discarder_after(&s, 1), Some(2));
-        assert_eq!(next_discarder_after(&s, 2), Some(3));
-        assert_eq!(next_discarder_after(&s, 3), None);
-    }
-
-    #[test]
     fn steal_targets_need_a_building_and_a_card() {
         let b = Board::standard();
         let mut s = GameState::new(1, &b);

@@ -168,7 +168,7 @@ seat's count is exact when it is taken on entry.
 
 **Order: the same as theirs.** Seats discard from seat index 0 upwards, whoever
 is on turn (`apply_action.py:272`, `:326`), which is also the Open Seat
-Protocol's order. We used to scan from the turn owner.
+Protocol's order.
 
 ### 6. Maritime trade: every rate the player holds, not just the best.
 

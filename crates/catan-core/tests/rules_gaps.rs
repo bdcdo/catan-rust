@@ -276,7 +276,7 @@ fn a_knight_before_the_dice_can_win_the_game() {
 /// Rolling an actual seven, rather than setting the phase by hand.
 ///
 /// Every existing fixture reaches `Discard` by assignment or by calling
-/// `next_discarder` directly, so `K_ROLL → begin_seven` was only ever reached
+/// `next_discarder` directly, so a rolled seven was only ever reached
 /// through random playout.
 #[test]
 fn rolling_a_seven_opens_the_discard_phase() {
@@ -376,13 +376,13 @@ fn every_over_full_hand_discards_once_from_the_lowest_seat() {
             hand[r] = 9;
             give(&mut s, p, hand);
         }
-        let owed: Vec<usize> = (0..N_PLAYERS)
-            .filter(|&p| rules::robber::owes_discard(&s, p))
+        let owed: Vec<u8> = (0..N_PLAYERS as u8)
+            .filter(|&p| rules::robber::owes_discard(&s, p as usize))
             .collect();
         assert_eq!(owed.len(), over);
 
-        s.turn_flags = flags::ROLLED;
-        rules::begin_seven(&mut s);
+        s.phase = Phase::Roll;
+        rules::resolve_roll(&mut s, &b, 7);
         assert_eq!(s.phase, Phase::Discard);
         assert_eq!(s.current, 0, "the scan starts at the lowest seat");
 
@@ -395,14 +395,8 @@ fn every_over_full_hand_discards_once_from_the_lowest_seat() {
             rules::apply(&mut s, &b, a);
         }
         assert_eq!(s.phase, Phase::MoveRobber);
-        assert_eq!(
-            asked.len(),
-            over,
-            "each over-full hand is asked exactly once"
-        );
-        // Seat order, whoever is on turn.
-        let expect: Vec<u8> = owed.iter().map(|&p| p as u8).collect();
-        assert_eq!(asked, expect);
+        // Once each, in seat order, whoever is on turn.
+        assert_eq!(asked, owed);
         for p in 0..over {
             assert_eq!(s.players[p].hand_size(), 5, "nine cards lose four");
         }
@@ -420,8 +414,8 @@ fn a_maximum_hand_discards_half_of_twenty() {
     give(&mut s, 0, [4, 4, 4, 4, 4]);
     assert_eq!(s.players[0].hand_size(), 20);
 
-    s.turn_flags = flags::ROLLED;
-    rules::begin_seven(&mut s);
+    s.phase = Phase::Roll;
+    rules::resolve_roll(&mut s, &b, 7);
     assert_eq!(s.phase, Phase::Discard);
     assert_eq!(s.discard_owed, 10);
     while s.phase == Phase::Discard {
