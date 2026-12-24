@@ -17,6 +17,10 @@ import numpy as np
 from . import ctnn
 from . import topology as topo
 
+# MLX keeps freed buffers to reuse, per size. With a batch size that varies, the
+# default limit let 5 GB pile up on an 8 GB Mac.
+CACHE_BYTES = 512 << 20
+
 
 class MlxEvaluator:
     """``evaluator(flat) -> (policy, value, aux)``, like ``catan_py.Network.forward``.
@@ -27,7 +31,8 @@ class MlxEvaluator:
     ``[B, 4]`` in the seat order of the features, aux ``[B, A]``.
 
     ``B`` may change from call to call; MLX compiles the graph once per size.
-    Call it from one thread. Build a new one to pick up new weights.
+    Call it from one thread. Build a new one to pick up new weights. Building one
+    caps MLX's buffer cache at ``CACHE_BYTES``, for the whole process.
     """
 
     def __init__(self, path: str | Path):
@@ -45,6 +50,7 @@ class MlxEvaluator:
             mx.array(getattr(model, name).numpy()) for name in ("vh", "ve", "ev", "hv")
         )
         self._run = mx.compile(self._forward)
+        mx.set_cache_limit(CACHE_BYTES)
 
     def __call__(self, flat: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         if flat.ndim != 2 or flat.shape[1] != self.flat_dim:

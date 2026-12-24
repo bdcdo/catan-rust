@@ -549,3 +549,8 @@ and MLX needed about 32 positions to pull clearly ahead.
 The graph is compiled once per batch size. The first call at a new size takes 3
 to 4 ms longer than the ones after it, so sizes need no padding. The largest
 difference from the Rust outputs on 512 positions was 1.4e-6.
+
+MLX keeps freed buffers, and after every batch size from 1 to 256 at 72x6 it was
+holding 5.4 GB. The evaluator limits that cache to 512 MB, under which 100 calls
+of random size run at 7.6 k to 8.2 k positions/s, against 4.1 k to 4.8 k
+without the limit.
