@@ -105,6 +105,10 @@ def validate_config(config: dict) -> None:
         raise ValueError(f"unknown env {config['env']!r}, have {sorted(ENVS)}")
     if ports_of(config) not in topology.PORT_EDGES:
         raise ValueError(f"unknown ports {config['ports']!r}, have {sorted(topology.PORT_EDGES)}")
+    # Records from before the key existed played "shifted", so a copy of one
+    # must not fall back to the default against its weights.
+    if config["baseline"] != "random" and "ports" not in config:
+        raise ValueError("a weights baseline needs 'ports', the layout to measure it on")
     for stage, d in config["stages"].items():
         if stage not in STAGES:
             raise ValueError(f"unknown stage {stage!r}, have {sorted(STAGES)}")

@@ -31,7 +31,7 @@ engine's.
   `smoke`.
 - **Ports.** A config's `"ports"` key is `"classic"` (the default) or
   `"shifted"`, the engine's two harbor layouts, for training and evaluation on
-  both environments.
+  both environments. With a weights file as `baseline` it must be written out.
 - **Expert Iteration** runs on both. On the engine it searches inside Rust
   (`VecEnv.search`, see below); on the mock, with `exiter.RootSearch`, a one-ply
   PUCT over copies of the game.

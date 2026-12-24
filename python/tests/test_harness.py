@@ -102,7 +102,9 @@ def test_the_committed_configs_are_valid():
 
 
 @pytest.mark.parametrize(
-    "change", [{"eval": {"max_block": 4}}, {"baseline": "no-such.ctnn"}], ids=["eval", "baseline"]
+    "change",
+    [{"eval": {"max_block": 4}}, {"baseline": "no-such.ctnn", "ports": "classic"}],
+    ids=["eval", "baseline"],
 )
 def test_what_would_fail_after_training_fails_before(tmp_path, monkeypatch, change):
     monkeypatch.setattr(run, "train", lambda *a: pytest.fail("trained anyway"))
@@ -136,6 +138,7 @@ def test_experiment_writes_an_append_only_record(tmp_path):
 
     # The exported weights work as the next experiment's baseline.
     config["baseline"] = str(tmp_path / "runs" / record["weights"]["file"])
+    config["ports"] = record["ports"]
     config["stages"] = {}
     again = run.run_experiment(config, tmp_path / "runs", device="cpu")
     assert again["eval"]["games"] == 8
@@ -170,6 +173,14 @@ def test_unknown_ports_fail_before_training(change):
     config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | change
     with pytest.raises(ValueError, match="port"):
         run.validate_config(config)
+
+
+def test_a_weights_baseline_states_its_ports():
+    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text())
+    config["baseline"] = "weights.ctnn"
+    with pytest.raises(ValueError, match="ports"):
+        run.validate_config(config)
+    run.validate_config(config | {"ports": "shifted"})
 
 
 def test_the_config_picks_the_ports_of_every_env(tmp_path, monkeypatch):
