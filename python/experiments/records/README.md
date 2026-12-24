@@ -6,8 +6,8 @@ One directory per finished experiment, `NNNN-name/record.json`, written by
 A record carries its full `config`, `seed`, `tier`, `budget_seconds` and the
 time actually used, `hardware`, `commit`, per-stage `metrics`, the SHA-256 of
 the exported weights, `init` (the file name and SHA-256 of the weights the run
-started from, or `null` for a new model), and `eval`: win rate, Elo and 95% interval against
-`eval.baseline`, plus the SPRT verdict.
+started from, or `null` for a new model), and `eval`: win rate, Elo and 95%
+interval against `eval.baseline`, plus the SPRT verdict.
 
 `status` is `accepted` (SPRT reached H1), `rejected` (reached H0),
 `inconclusive`, or `smoke` for anything run on the mock environment. A smoke
