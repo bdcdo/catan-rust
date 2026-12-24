@@ -1,0 +1,105 @@
+{
+  "id": 1,
+  "status": "accepted",
+  "started_utc": "2026-12-24T03:54:59+00:00",
+  "commit": "f649b987f5c23be43af0143ba7c3d2e8280098e2",
+  "tier": "T1",
+  "seed": 1,
+  "budget_seconds": 900,
+  "train_seconds": 900.0,
+  "total_seconds": 912.6,
+  "hardware": {
+    "device": "cpu",
+    "gpu": null,
+    "cpus": 4,
+    "machine": "x86_64",
+    "torch": "2.16.0+cpu",
+    "python": "3.12.3"
+  },
+  "hardware_in_tier": false,
+  "params": 477845,
+  "model": {
+    "width": 72,
+    "layers": 6,
+    "f_hex": 19,
+    "f_vertex": 25,
+    "f_edge": 6,
+    "f_global": 190,
+    "obs_schema": 1,
+    "aux_dim": 20
+  },
+  "weights": {
+    "file": "t1-catan-baseline-s1-20261224T035459719231.ctnn",
+    "sha256": "801246b0411318db0b4ee698bccd30715bee92adc7f406fc52ce958ab25ebb8e"
+  },
+  "metrics": {
+    "imitation": {
+      "loss": 1.8461157083511353,
+      "policy_loss": 1.6808124780654907,
+      "value_loss": 0.09165670722723007,
+      "aux_loss": 0.2945861518383026,
+      "accuracy": 0.31640625,
+      "steps": 1210,
+      "records": 41597,
+      "seconds": 270.05483467100004
+    },
+    "ppo": {
+      "loss": 0.2435678094625473,
+      "policy_loss": -0.0008238689624704421,
+      "value_loss": 0.3401157855987549,
+      "entropy": 1.5209397077560425,
+      "anchor_kl": 0.09885172545909882,
+      "iterations": 11,
+      "decisions": 152795,
+      "seconds": 629.957761491
+    }
+  },
+  "eval": {
+    "baseline": "random",
+    "win_rate": 0.71875,
+    "elo": 353.8426325191722,
+    "elo_ci95": [
+      290.9415559713906,
+      428.7681799708211
+    ],
+    "blocks": 32,
+    "games": 128,
+    "truncated_games": 0,
+    "sprt": {
+      "elo0": 0.0,
+      "elo1": 20.0,
+      "alpha": 0.05,
+      "beta": 0.05,
+      "llr": 6.32413617320364,
+      "bounds": [
+        -2.9444389791664403,
+        2.9444389791664403
+      ],
+      "verdict": "H1"
+    }
+  },
+  "config": {
+    "name": "t1-catan-baseline",
+    "tier": "T1",
+    "env": "catan",
+    "seed": 1,
+    "baseline": "random",
+    "stages": {
+      "imitation": {
+        "share": 0.3,
+        "num_envs": 64,
+        "teacher_games": 128,
+        "epochs": 20
+      },
+      "ppo": {
+        "share": 0.7,
+        "num_envs": 64,
+        "iterations": 100000
+      }
+    },
+    "eval": {
+      "num_envs": 32,
+      "max_blocks": 256
+    }
+  }
+}

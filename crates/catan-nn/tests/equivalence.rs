@@ -101,6 +101,20 @@ fn a_damaged_file_is_rejected() {
 }
 
 #[test]
+fn non_finite_weights_are_rejected() {
+    let good = std::fs::read(fixture("gnn.ctnn")).unwrap();
+    let header = *Network::from_bytes(&good).unwrap().header();
+    for bad in [f32::NAN, f32::INFINITY] {
+        let mut params = vec![0.0; header.n_params() as usize];
+        params[7] = bad;
+        let err = Network::from_params(header, params)
+            .err()
+            .expect("accepted");
+        assert!(err.to_string().contains("non-finite"), "{err}");
+    }
+}
+
+#[test]
 fn the_committed_topology_is_the_engines() {
     let committed = include_str!("../tools/topology.json");
     assert_eq!(committed, catan_nn::topology_json());

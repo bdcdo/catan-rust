@@ -175,8 +175,9 @@ obey the information set above (#20) and are evaluated under an inference track.
 Entries in the same pair of tracks are ranked by Elo from wins against the
 reference opponent over 2,500 boards (10,000 games), all on the same seed.
 
-**The reference opponent is not frozen yet.** The ladder that will provide it is
-#26. Until then results against `weighted` are provisional.
+**The reference opponent is not frozen yet.** The ladder that will provide it
+(#26) is in `catan-bots` ([M4-bots.md](M4-bots.md)), and the arena cannot seat
+those bots yet. Until then results against `weighted` are provisional.
 
 ## Reporting a result
 

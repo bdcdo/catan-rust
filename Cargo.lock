@@ -75,6 +75,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "catan-bots"
+version = "0.1.0"
+dependencies = [
+ "catan-core",
+ "catan-obs",
+ "criterion",
+ "serde_json",
+]
+
+[[package]]
 name = "catan-cli"
 version = "0.1.0"
 dependencies = [
@@ -94,6 +104,8 @@ name = "catan-nn"
 version = "0.1.0"
 dependencies = [
  "catan-core",
+ "catan-obs",
+ "criterion",
 ]
 
 [[package]]

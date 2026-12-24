@@ -102,3 +102,10 @@ def test_matches_the_catan_nn_reference(tmp_path):
     torch.testing.assert_close(out.logits, policy)
     torch.testing.assert_close(out.value_logits, value)
     torch.testing.assert_close(out.aux, aux)
+
+
+def test_loading_leaves_the_random_stream_alone(small_model, tmp_path):
+    ctnn.export_ctnn(small_model, tmp_path / "m.ctnn")
+    state = torch.get_rng_state()
+    ctnn.load_ctnn(tmp_path / "m.ctnn")
+    assert torch.equal(torch.get_rng_state(), state)
