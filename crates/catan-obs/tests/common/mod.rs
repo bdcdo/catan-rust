@@ -11,6 +11,7 @@ use catan_core::event::{Event, apply_observed};
 use catan_core::policy::{Policy, RandomPolicy};
 use catan_core::rules;
 use catan_core::state::{GameState, N_PLAYERS, Phase};
+use catan_core::view::PlayerView;
 use catan_obs::BeliefTracker;
 
 /// The engine's own invariant checker.
@@ -48,9 +49,8 @@ impl Game {
             return None;
         }
         let legal = rules::generate(&self.state);
-        let k = self
-            .policy
-            .choose(&self.state, &self.board, &legal, legal.count());
+        let view = PlayerView::to_act(&self.state);
+        let k = self.policy.choose(view, &self.board, &legal, legal.count());
         let a = legal.select(k);
         self.events.clear();
         apply_observed(&mut self.state, &self.board, a, &mut |e| {

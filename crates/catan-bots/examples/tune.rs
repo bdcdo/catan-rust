@@ -15,7 +15,7 @@ use catan_bots::search::{SoIsmctsBot, TurnSearchBot};
 use catan_bots::{HeuristicEvaluator, ValueWeights};
 use catan_core::policy::Policy;
 use catan_core::sim::{Stats, play_game};
-use catan_core::{Board, GameState, LegalActions, N_PLAYERS};
+use catan_core::{Board, LegalActions, N_PLAYERS, PlayerView};
 use catan_obs::ObserverView;
 
 const N: usize = ValueWeights::LEN;
@@ -30,11 +30,11 @@ struct Recorder {
 }
 
 impl Policy for Recorder {
-    fn choose(&mut self, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32 {
+    fn choose(&mut self, view: PlayerView<'_>, board: &Board, la: &LegalActions, n: u32) -> u32 {
         if catan_core::rng::below(&mut self.rng, 25) == 0 {
-            let view = ObserverView::of(s, s.current);
+            let seen = ObserverView::from(view);
             self.rows.push(std::array::from_fn(|p| {
-                let f = extract(&view, board, p);
+                let f = extract(&seen, board, p);
                 // The sum is linear in the weights, so one unit vector at a
                 // time reads out the term each of them multiplies.
                 std::array::from_fn(|k| {
@@ -44,7 +44,7 @@ impl Policy for Recorder {
                 })
             }));
         }
-        self.bot.choose(s, board, la, n)
+        self.bot.choose(view, board, la, n)
     }
 }
 

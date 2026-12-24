@@ -11,7 +11,7 @@ use catan_core::cards::*;
 use catan_core::legal::{LegalActions, flag_of};
 use catan_core::policy::Policy;
 use catan_core::rules::robber;
-use catan_core::{Action, Board, GameState, Phase};
+use catan_core::{Action, Board, GameState, Phase, PlayerView};
 use serde_json::{Value, json};
 
 use super::sgn;
@@ -343,7 +343,7 @@ pub fn choose<P: Policy>(
         let k = if n == 1 {
             0
         } else {
-            policy.choose(&state, board, &la, n)
+            policy.choose(PlayerView::to_act(&state), board, &la, n)
         };
         let picked = la.select(k);
         remaining.retain(|c| c.next(depth, &taken).any(|a| a == picked));
@@ -407,7 +407,8 @@ mod tests {
                 assert!(at < moves.len());
                 // Move the game on with the engine's own policy.
                 let la = rules::generate(&table.state);
-                let k = policy.choose(&table.state, &board, &la, la.count());
+                let view = PlayerView::to_act(&table.state);
+                let k = policy.choose(view, &board, &la, la.count());
                 table.apply(la.select(k));
                 while matches!(
                     table.state.phase,

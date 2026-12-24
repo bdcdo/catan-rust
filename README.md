@@ -160,11 +160,11 @@ crates/catan-arena  4-player evaluation: paired boards, SPRT, ratings, Open Seat
 docs/               design decisions that outlive the code that implements them
 ```
 
-A bot should be written against `catan-obs`, not against `GameState`, which
-holds every seat's cards. `rules::apply_observed` produces the event log,
-`BeliefTracker` counts cards from it, `ObserverView` is what a seat can see,
+A bot never sees the `GameState`, which holds every seat's cards: the engine's
+`Policy` is handed a `PlayerView`, a borrow of the state that answers only for
+what its seat may see. In `catan-obs`, `ObserverView` is that view as a value,
+`BeliefTracker` counts cards from the log `rules::apply_observed` produces,
 `determinize` samples a full state for search and `encode` fills the tensors.
-The engine's `Policy` trait still receives the `GameState` (issue #20).
 
 How strength is measured is [docs/BENCHMARK.md](docs/BENCHMARK.md); what comes
 next is [docs/ROADMAP.md](docs/ROADMAP.md).

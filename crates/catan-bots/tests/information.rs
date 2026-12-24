@@ -7,7 +7,7 @@ use catan_bots::search::SoIsmctsBot;
 use catan_bots::{Determinizer, Evaluation, Evaluator, FromView, HeuristicEvaluator};
 use catan_core::policy::Policy;
 use catan_core::rng::seed_state;
-use catan_core::{Board, GameState, LegalActions, rules};
+use catan_core::{Board, GameState, LegalActions, PlayerView, rules};
 use catan_obs::ObserverView;
 
 #[test]
@@ -24,11 +24,12 @@ fn decisions_ignore_hidden_cards_and_future_dice() {
 
         let la = rules::generate(s);
         assert_eq!(la, rules::generate(&other), "own legal actions are public");
+        let seen = |s| PlayerView::new(s, view.seat);
         for kind in Kind::ALL {
             let n = la.count();
             assert_eq!(
-                Seated(kind.build(7)).choose(s, board, &la, n),
-                Seated(kind.build(7)).choose(&other, board, &la, n),
+                Seated(kind.build(7)).choose(seen(s), board, &la, n),
+                Seated(kind.build(7)).choose(seen(&other), board, &la, n),
                 "{} saw something hidden at position {i} ({:?})",
                 kind.name(),
                 s.phase

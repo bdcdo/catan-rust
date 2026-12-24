@@ -1,14 +1,18 @@
-//! [`ObserverView`]: the part of a [`GameState`] one seat is entitled to.
+//! [`ObserverView`]: the part of a [`GameState`] one seat is entitled to, as a
+//! value.
 //!
-//! It is an owned projection rather than a borrow of the state. A view that
-//! borrows can be made to leak by adding one accessor; a struct that does not
-//! contain the opponents' cards cannot.
+//! What a seat may see is decided in one place, [`PlayerView`]. This is that
+//! view copied out, with the seats renumbered from the observer's chair: it
+//! outlives the state it came from, compares, and can be rebuilt into a sampled
+//! world.
 
 use catan_core::board::Board;
 use catan_core::cards::*;
 use catan_core::legal::LegalActions;
 use catan_core::rules;
 use catan_core::state::{GameState, N_PLAYERS, NO_HOLDER, Phase};
+use catan_core::view::PlayerView;
+pub use catan_core::view::SeatView;
 
 /// Where `seat` sits as seen from `me`: 0 is `me`, 1 plays next, and so on.
 #[inline]
@@ -27,24 +31,6 @@ pub(crate) const N_OPPONENTS: usize = N_PLAYERS - 1;
 /// The absolute seats of `me`'s opponents, in egocentric order.
 pub(crate) fn opponents(me: u8) -> [usize; N_OPPONENTS] {
     std::array::from_fn(|i| absolute_seat(me, i as u8 + 1) as usize)
-}
-
-/// What everybody can see about one seat.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct SeatView {
-    pub roads: u128,
-    pub settlements: u64,
-    pub cities: u64,
-    pub road_ends: u64,
-    pub devs_played: [u8; N_DEV_KINDS],
-    pub hand_size: u8,
-    /// Development cards held and not yet played, of any kind.
-    pub dev_count: u8,
-    /// Victory points **without** hidden victory-point cards.
-    pub public_vps: u8,
-    pub knights: u8,
-    pub longest_road: u8,
-    pub ports: u8,
 }
 
 /// Everything one seat can see, in egocentric order.
@@ -86,10 +72,11 @@ pub struct ObserverView {
     pub turn_flags: u8,
 }
 
-impl ObserverView {
-    /// What `seat` sees of `s`.
-    pub fn of(s: &GameState, seat: u8) -> ObserverView {
-        assert!((seat as usize) < N_PLAYERS, "no such seat: {seat}");
+impl From<PlayerView<'_>> for ObserverView {
+    // A new accessor of the view has to be read here, which is what puts it
+    // under the gate in `tests/hygiene.rs`.
+    fn from(v: PlayerView<'_>) -> ObserverView {
+        let seat = v.seat();
         let rel = |abs: u8| {
             if abs == NO_HOLDER {
                 NO_HOLDER
@@ -97,49 +84,34 @@ impl ObserverView {
                 relative_seat(seat, abs)
             }
         };
-        let seats = std::array::from_fn(|i| {
-            let p = absolute_seat(seat, i as u8) as usize;
-            let ps = &s.players[p];
-            SeatView {
-                roads: ps.roads,
-                settlements: ps.settlements,
-                cities: ps.cities,
-                road_ends: ps.road_ends,
-                devs_played: ps.devs_played,
-                hand_size: ps.hand_size() as u8,
-                dev_count: ps.dev_count() as u8,
-                public_vps: s.recompute_vps(p) - ps.devs[VICTORY_POINT as usize],
-                knights: ps.knights,
-                longest_road: ps.longest_road,
-                ports: ps.ports,
-            }
-        });
-        let me = &s.players[seat as usize];
         ObserverView {
             seat,
-            seats,
-            hand: me.hand,
-            devs: me.devs,
-            bought_this_turn: if s.owner() == seat {
-                s.bought_this_turn
-            } else {
-                [0; N_DEV_KINDS]
-            },
-            vps: s.recompute_vps(seat as usize),
-            bank: s.bank,
-            dev_deck_size: s.dev_deck.iter().sum(),
-            occupied: s.occupied,
-            blocked: s.blocked,
-            robber: s.robber,
-            turn: s.turn,
-            current: rel(s.current),
-            turn_owner: rel(s.owner()),
-            discard_owed: s.discard_owed,
-            phase: s.phase,
-            largest_army: rel(s.largest_army),
-            longest_road_holder: rel(s.longest_road_holder),
-            turn_flags: s.turn_flags,
+            seats: std::array::from_fn(|i| v.public(absolute_seat(seat, i as u8))),
+            hand: v.hand(),
+            devs: v.devs(),
+            bought_this_turn: v.bought_this_turn(),
+            vps: v.vps(),
+            bank: v.bank(),
+            dev_deck_size: v.dev_deck_size(),
+            occupied: v.occupied(),
+            blocked: v.blocked(),
+            robber: v.robber(),
+            turn: v.turn(),
+            current: rel(v.current()),
+            turn_owner: rel(v.owner()),
+            discard_owed: v.discard_owed(),
+            phase: v.phase(),
+            largest_army: rel(v.largest_army()),
+            longest_road_holder: rel(v.longest_road_holder()),
+            turn_flags: v.turn_flags(),
         }
+    }
+}
+
+impl ObserverView {
+    /// What `seat` sees of `s`.
+    pub fn of(s: &GameState, seat: u8) -> ObserverView {
+        PlayerView::new(s, seat).into()
     }
 
     /// Development cards the observer has not seen: the deck and the

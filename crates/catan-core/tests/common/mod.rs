@@ -36,6 +36,7 @@ use catan_core::state::{
     GameState, N_PLAYERS, NO_HOLDER, Phase, PlayerState, SETUP_TURNS, flags, turn_owner,
 };
 use catan_core::topology::*;
+use catan_core::view::PlayerView;
 use proptest::prelude::*;
 
 // ---------------------------------------------------------------------------
@@ -188,9 +189,9 @@ impl CountingPolicies {
 }
 
 impl Policies for CountingPolicies {
-    fn choose(&mut self, seat: u8, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32 {
+    fn choose(&mut self, view: PlayerView<'_>, board: &Board, la: &LegalActions, n: u32) -> u32 {
         self.calls += 1;
-        self.inner.choose(seat, s, board, la, n)
+        self.inner.choose(view, board, la, n)
     }
 }
 
@@ -201,14 +202,7 @@ impl Policies for CountingPolicies {
 pub struct OutOfRangePolicies;
 
 impl Policies for OutOfRangePolicies {
-    fn choose(
-        &mut self,
-        _seat: u8,
-        _s: &GameState,
-        _board: &Board,
-        _la: &LegalActions,
-        n: u32,
-    ) -> u32 {
+    fn choose(&mut self, _: PlayerView<'_>, _: &Board, _: &LegalActions, n: u32) -> u32 {
         n
     }
 }
