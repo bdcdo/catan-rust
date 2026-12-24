@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/catan-core",
     "crates/catan-cli",
+    "crates/catan-arena",
     "crates/catan-bots",
     "crates/catan-nn",
     "crates/catan-obs",

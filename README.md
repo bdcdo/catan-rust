@@ -155,6 +155,7 @@ crates/catan-obs    what one seat can know: view, card counting, determinization
 crates/catan-bots   evaluator, search and the baseline ladder (docs/M4-bots.md)
 crates/catan-nn     pure-Rust inference for `.ctnn` checkpoints (FORMAT.md is the contract)
 crates/catan-py     the Python extension: batched VecEnv and parallel playouts
+crates/catan-arena  4-player evaluation: paired boards, SPRT, ratings, Open Seat Protocol
 docs/               design decisions that outlive the code that implements them
 ```
 
@@ -163,6 +164,9 @@ holds every seat's cards. `rules::apply_observed` produces the event log,
 `BeliefTracker` counts cards from it, `ObserverView` is what a seat can see,
 `determinize` samples a full state for search and `encode` fills the tensors.
 The engine's `Policy` trait still receives the `GameState` (issue #20).
+
+How strength is measured is [docs/BENCHMARK.md](docs/BENCHMARK.md); what comes
+next is [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Python
 
