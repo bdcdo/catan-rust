@@ -40,20 +40,6 @@ fn bench_playout(c: &mut Criterion) {
             )
         })
     });
-
-    // The same work, reported per game, so the M2 gate figure is directly
-    // readable next to the actions number it should be judged by.
-    g.throughput(Throughput::Elements(GAMES));
-    g.bench_function("random_4p_games", |b| {
-        b.iter(|| {
-            sim::play_many(
-                black_box(SEED),
-                black_box(GAMES),
-                &board,
-                RandomPolicy::seats,
-            )
-        })
-    });
     g.finish();
 }
 
