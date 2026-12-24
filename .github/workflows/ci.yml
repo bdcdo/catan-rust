@@ -88,7 +88,7 @@ jobs:
       - run: pytest -q crates/catan-py/tests/test_smoke.py
       # The CPU wheel first, or the training package pulls the CUDA one.
       - run: pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -e './python[dev]'
+      - run: pip install -e './python[dev,mlx]'
       # The engine tests skip themselves when the extension is missing, so a
       # skip here means something did not run.
       - run: pytest -q -rs | tee pytest.log && ! grep -E '[0-9]+ skipped' pytest.log
