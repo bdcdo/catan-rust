@@ -82,8 +82,11 @@ jobs:
           comment-on-alert: ${{ github.event.pull_request.head.repo.fork != true }}
           fail-on-alert: ${{ github.event_name == 'push' }}
 
+      # Also after an alert, which fails the step above with the new point
+      # already written. Skipping the save there would pin the baseline to the
+      # last run that passed, and every later push would be compared with it.
       - uses: actions/cache/save@v4
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         with:
           path: bench-history.json
           key: bench-history-${{ github.run_id }}
