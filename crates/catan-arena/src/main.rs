@@ -2,6 +2,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use catan_arena::board::BENCHMARK_PORTS;
 use catan_arena::compare;
 use catan_arena::duel::{self, Config, Run, Summary};
 use catan_arena::game::{GameOptions, GameRecord};
@@ -186,7 +187,7 @@ fn settings(flags: &Flags, agents: &[&AgentSpec], boards: u64) -> Result<Setting
         threads: flags.number("--threads", cores)?,
         ports: flags
             .get("--ports")
-            .map_or(Ok(PortLayout::Classic), str::parse)?,
+            .map_or(Ok(BENCHMARK_PORTS), str::parse)?,
         game: GameOptions {
             turn_limit: flags.number("--turn-limit", GameOptions::default().turn_limit)?,
             decide: Duration::from_millis(flags.number("--decide-ms", 10_000)?),
@@ -291,7 +292,7 @@ fn cmd_compare(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn warn_ports(ports: PortLayout) {
-    if ports != PortLayout::Classic {
+    if ports != BENCHMARK_PORTS {
         println!(
             "PORTS {}: these are not the benchmark protocol's boards",
             ports.name()

@@ -235,14 +235,9 @@ pub fn read_board(v: &Value) -> Result<Board, String> {
     // `Board` keeps its harbors in coastline order.
     harbors.sort_unstable();
     let kinds = std::array::from_fn(|i| harbors[i].2);
-    let mut board = Board::new(hex_resource, numbers, kinds);
-    // The referee's harbors need not be where `new` put them.
-    board.port_edges = std::array::from_fn(|i| harbors[i].1);
-    board.port_masks = [0; N_PORT_KINDS];
-    for (&edge, &kind) in board.port_edges.iter().zip(&board.port_kind) {
-        board.port_masks[kind as usize] |= EDGE_END_MASK[edge as usize];
-    }
-    Ok(board)
+    // The referee's harbors need not be where `new` puts them.
+    let edges = std::array::from_fn(|i| harbors[i].1);
+    Ok(Board::new(hex_resource, numbers, kinds).with_port_edges(edges))
 }
 
 #[cfg(test)]

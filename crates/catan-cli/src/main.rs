@@ -123,6 +123,9 @@ fn take_ports(args: &mut Vec<String>) -> Result<PortLayout, String> {
     };
     let ports = args.get(i + 1).map_or("", String::as_str).parse()?;
     args.drain(i..i + 2);
+    if args.iter().any(|a| a == "--ports") {
+        return Err("--ports given twice".into());
+    }
     Ok(ports)
 }
 

@@ -19,7 +19,9 @@ do not compare.
 
 ## Making a change count
 
-1. Start from the config of the best accepted record in the same tier.
+1. Start from the config of the best accepted record in the same tier, with the
+   same `ports`. A baseline that learned the other layout is handicapped, so to
+   move to a new layout, first record a baseline on it.
 2. Change one thing. Set `baseline` to that record's weights and `parent` to its id.
 3. Run it at the same tier budget. Commit the record whatever the verdict.
 4. Only an `accepted` record becomes the new baseline.

@@ -18,7 +18,6 @@ use catan_core::policy::Policy;
 use catan_core::state::N_PLAYERS;
 use serde_json::{Value, json};
 
-use crate::board::benchmark_board;
 use crate::game::{GameRecord, Player};
 use crate::policy::AgentSpec;
 use crate::rating::{self, BoardRankings, Ranking, placements};
@@ -75,10 +74,8 @@ fn play_board<P: Policy>(
     seats: &(impl Fn(bool, u64) -> Result<Player<P>, String> + Sync),
     index: u64,
 ) -> Result<BoardResult, String> {
-    let Settings {
-        seed, ports, game, ..
-    } = config.settings;
-    let board = benchmark_board(derive(seed, Stream::Board, index)).with_port_layout(ports);
+    let Settings { seed, game, .. } = config.settings;
+    let board = config.settings.board(index);
     let game_seed = derive(seed, Stream::Game, index);
     let mut games = Vec::with_capacity(N_PLAYERS);
     for rotation in 0..N_PLAYERS {

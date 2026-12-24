@@ -72,7 +72,8 @@ pub struct Board {
     pub port_kind: [u8; N_PORTS],
     /// The edge each port sits on, in the same order: one [`PortLayout`]'s
     /// [`edges`](PortLayout::edges) on every board dealt here, and anywhere on
-    /// the coast after [`permute_board`](crate::topology::symmetry::permute_board).
+    /// the coast after [`permute_board`](crate::topology::symmetry::permute_board)
+    /// or [`with_port_edges`](Board::with_port_edges).
     pub port_edges: [u8; N_PORTS],
     /// `port_masks[k]` is the set of intersections granting port kind `k`.
     ///
@@ -131,10 +132,16 @@ impl Board {
 
     /// The same hexes, numbers and port kinds with the ports at `layout`'s
     /// positions.
-    pub fn with_port_layout(mut self, layout: PortLayout) -> Board {
+    pub fn with_port_layout(self, layout: PortLayout) -> Board {
         // No two ports of a layout share an intersection — that is what makes
         // the masks disjoint, and it is a compile-time assertion in `topology`.
-        self.port_edges = layout.edges();
+        self.with_port_edges(layout.edges())
+    }
+
+    /// The same, with port `i` on `edges[i]`: for a board dealt elsewhere,
+    /// whose ports may be on any coastal edges.
+    pub fn with_port_edges(mut self, edges: [u8; N_PORTS]) -> Board {
+        self.port_edges = edges;
         self.port_masks = [0; N_PORT_KINDS];
         for (&edge, &kind) in self.port_edges.iter().zip(&self.port_kind) {
             assert!((kind as usize) < N_PORT_KINDS, "invalid port kind {kind}");
