@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use catan_core::policy::Policy;
 use catan_core::sim::{Stats, play_game};
-use catan_core::{Board, GameState, LegalActions, N_PLAYERS};
+use catan_core::{Board, LegalActions, N_PLAYERS, PlayerView};
 
 use crate::bot::{AnyBot, Kind, Seated};
 
@@ -68,9 +68,9 @@ struct Timed {
 }
 
 impl Policy for Timed {
-    fn choose(&mut self, s: &GameState, board: &Board, la: &LegalActions, n: u32) -> u32 {
+    fn choose(&mut self, view: PlayerView<'_>, board: &Board, la: &LegalActions, n: u32) -> u32 {
         let start = Instant::now();
-        let choice = self.bot.choose(s, board, la, n);
+        let choice = self.bot.choose(view, board, la, n);
         self.clock.busy += start.elapsed();
         self.clock.decisions += 1;
         choice

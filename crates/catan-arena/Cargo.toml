@@ -12,3 +12,7 @@ catan-core.workspace = true
 # the state. Neither reaches `catan-core`, which keeps zero runtime dependencies.
 serde_json = "1"
 sha2 = "0.10"
+
+[dev-dependencies]
+# Only to deal the hidden cards again in the information tests.
+catan-obs.workspace = true

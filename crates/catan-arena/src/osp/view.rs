@@ -1,13 +1,13 @@
 //! The protocol's state view, written from a `GameState` and read back into one.
 //!
-//! Reading back has to invent what the view hides: opponents' cards and the
-//! deck. They are dealt at random from what the counts leave unaccounted for, so
-//! an agent's policy gets a full state that is consistent with everything its
-//! seat knows and carries nothing it does not.
+//! What a seat is shown comes out of its [`PlayerView`], the engine's one rule
+//! about who sees what. Reading back leaves the hidden cards as placeholders:
+//! the policy is handed a view again, which shows no more of them than how many
+//! there are.
 
 use catan_core::cards::*;
 use catan_core::state::{N_PLAYERS, SETUP_TURNS, flags};
-use catan_core::{Board, GameState, Phase};
+use catan_core::{Board, GameState, Phase, PlayerView};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -49,35 +49,35 @@ fn named(names: &[&str], counts: &[u8]) -> serde_json::Map<String, Value> {
 /// The state as `seat` sees it, or in full when `seat` is `None` (`truth`).
 pub fn encode(table: &Table, seat: Option<u8>) -> Value {
     let s = &table.state;
-    let players: Vec<Value> = (0..N_PLAYERS)
+    // The public part reads the same from any chair.
+    let seen = PlayerView::new(s, seat.unwrap_or(0));
+    let players: Vec<Value> = (0..N_PLAYERS as u8)
         .map(|p| {
-            let ps = &s.players[p];
-            let shown = seat.is_none_or(|me| me as usize == p);
-            let hidden_vp = ps.devs[VICTORY_POINT as usize];
-            let hand = shown.then(|| named(&sgn::RESOURCE_NAMES, &ps.hand));
-            let development = shown.then(|| named(&sgn::DEV_NAMES, &ps.devs));
+            let public = seen.public(p);
+            // A seat's cards are only ever read through its own view.
+            let own = seat.is_none_or(|me| me == p).then(|| PlayerView::new(s, p));
             json!({
                 "seat": p,
-                "public_vp": ps.vps - hidden_vp,
-                "vp": shown.then_some(ps.vps),
-                "hand_size": ps.hand_size(),
-                "development_size": ps.dev_count(),
+                "public_vp": public.public_vps,
+                "vp": own.map(|v| v.vps()),
+                "hand_size": public.hand_size,
+                "development_size": public.dev_count,
                 "played": {
-                    "knight": ps.devs_played[KNIGHT as usize],
-                    "road_building": ps.devs_played[ROAD_BUILDING as usize],
-                    "year_of_plenty": ps.devs_played[YEAR_OF_PLENTY as usize],
-                    "monopoly": ps.devs_played[MONOPOLY as usize],
+                    "knight": public.devs_played[KNIGHT as usize],
+                    "road_building": public.devs_played[ROAD_BUILDING as usize],
+                    "year_of_plenty": public.devs_played[YEAR_OF_PLENTY as usize],
+                    "monopoly": public.devs_played[MONOPOLY as usize],
                 },
-                "longest_road": ps.longest_road,
-                "has_longest_road": s.longest_road_holder as usize == p,
-                "has_largest_army": s.largest_army as usize == p,
+                "longest_road": public.longest_road,
+                "has_longest_road": seen.longest_road_holder() == p,
+                "has_largest_army": seen.largest_army() == p,
                 "pieces_left": {
-                    "roads": ps.roads_left(),
-                    "settlements": ps.settlements_left(),
-                    "cities": ps.cities_left(),
+                    "roads": public.roads_left(),
+                    "settlements": public.settlements_left(),
+                    "cities": public.cities_left(),
                 },
-                "hand": hand,
-                "development": development,
+                "hand": own.map(|v| named(&sgn::RESOURCE_NAMES, &v.hand())),
+                "development": own.map(|v| named(&sgn::DEV_NAMES, &v.devs())),
             })
         })
         .collect();
@@ -85,8 +85,8 @@ pub fn encode(table: &Table, seat: Option<u8>) -> Value {
     let mut settlements = Vec::new();
     let mut cities = Vec::new();
     let mut roads = Vec::new();
-    for p in 0..N_PLAYERS {
-        let ps = &s.players[p];
+    for p in 0..N_PLAYERS as u8 {
+        let ps = seen.public(p);
         for v in bits(ps.settlements as u128) {
             settlements.push(json!([p, sgn::intersection(v)]));
         }
@@ -98,25 +98,24 @@ pub fn encode(table: &Table, seat: Option<u8>) -> Value {
         }
     }
 
-    let mut bank = named(&sgn::RESOURCE_NAMES, &s.bank);
-    let deck: u32 = s.dev_deck.iter().map(|&n| n as u32).sum();
-    bank.insert("development".into(), json!(deck));
+    let mut bank = named(&sgn::RESOURCE_NAMES, &seen.bank());
+    bank.insert("development".into(), json!(seen.dev_deck_size()));
 
-    let roads_left = s.players[s.current as usize].roads_left();
-    let free_roads = match s.phase {
+    let roads_left = seen.public(seen.current()).roads_left();
+    let free_roads = match seen.phase() {
         Phase::RoadBuilding1 => roads_left.min(2),
         Phase::RoadBuilding2 => roads_left.min(1),
         _ => 0,
     };
 
     json!({
-        "prompt": prompt(s.phase),
-        "current": s.current,
-        "on_turn": s.owner(),
+        "prompt": prompt(seen.phase()),
+        "current": seen.current(),
+        "on_turn": seen.owner(),
         "turn": table.turns(),
         "dice": table.roll.map(|(a, b)| [a, b]),
         "free_roads": free_roads,
-        "robber": sgn::hex(s.robber),
+        "robber": sgn::hex(seen.robber()),
         "buildings": {"settlements": settlements, "cities": cities, "roads": roads},
         "bank": bank,
         "players": players,
@@ -146,34 +145,13 @@ fn seat_of(v: &Value) -> Result<usize, String> {
         .ok_or_else(|| "state: not a seat".into())
 }
 
-/// Deal `sizes[p]` cards to each seat from `pool`, at random.
-fn deal<const K: usize>(
-    rng: &mut u64,
-    pool: &mut [u8; K],
-    sizes: [u32; N_PLAYERS],
-    hands: &mut [[u8; K]; N_PLAYERS],
-) {
-    for (hand, size) in hands.iter_mut().zip(sizes) {
-        for _ in 0..size {
-            // A referee without a finite bank can leave the pool short; the
-            // hand size is what matters then.
-            match catan_core::rng::draw_weighted(rng, pool) {
-                Some(card) => hand[card as usize] += 1,
-                None => hand[0] = hand[0].saturating_add(1),
-            }
-        }
-    }
-}
-
-/// A `GameState` consistent with `view`, plus how many cards the current seat
-/// owes to the discard (taken from `legal`, which lists whole discards).
-pub fn decode(
-    view: &Value,
-    board: &Board,
-    legal: &[Value],
-    rng: &mut u64,
-) -> Result<GameState, String> {
-    let mut s = GameState::new(*rng, board);
+/// A `GameState` that says what `view` says, plus how many cards the current
+/// seat owes to the discard (taken from `legal`, which lists whole discards).
+///
+/// A hidden hand is all wood, hidden development cards and the deck all knights,
+/// each as many as `view` reports.
+pub fn decode(view: &Value, board: &Board, legal: &[Value]) -> Result<GameState, String> {
+    let mut s = GameState::new(0, board);
     let players = view["players"]
         .as_array()
         .filter(|p| p.len() == N_PLAYERS)
@@ -203,17 +181,12 @@ pub fn decode(
     }
     (s.occupied, s.blocked) = s.recompute_occupancy();
 
-    let mut hand_sizes = [0u32; N_PLAYERS];
-    let mut dev_sizes = [0u32; N_PLAYERS];
-    let mut hands = [[0u8; N_RESOURCES]; N_PLAYERS];
-    let mut devs = [[0u8; N_DEV_KINDS]; N_PLAYERS];
-    let mut unseen_cards = BANK_START;
-    let mut unseen_devs = DEV_DECK_START;
-    let deck_total = view["bank"]["development"].as_u64().map_or(0, |n| n as u32);
-    for (r, unseen) in unseen_cards.iter_mut().enumerate() {
-        s.bank[r] = count(&view["bank"][sgn::RESOURCE_NAMES[r]], "bank")?;
-        *unseen = unseen.saturating_sub(s.bank[r]);
+    for (r, held) in s.bank.iter_mut().enumerate() {
+        *held = count(&view["bank"][sgn::RESOURCE_NAMES[r]], "bank")?;
     }
+    let deck = view["bank"]["development"].as_u64().unwrap_or(0);
+    s.dev_deck = [0; N_DEV_KINDS];
+    s.dev_deck[KNIGHT as usize] = deck.min(u64::from(u8::MAX)) as u8;
 
     for (p, player) in players.iter().enumerate() {
         let ps = &mut s.players[p];
@@ -232,49 +205,29 @@ pub fn decode(
             s.largest_army = p as u8;
         }
         for (kind, &mask) in board.port_masks.iter().enumerate() {
-            if mask & s.players[p].buildings() != 0 {
-                s.players[p].ports |= 1 << kind;
+            if mask & ps.buildings() != 0 {
+                ps.ports |= 1 << kind;
             }
-        }
-        for (unseen, &played) in unseen_devs.iter_mut().zip(&s.players[p].devs_played) {
-            *unseen = unseen.saturating_sub(played);
         }
 
         if player["hand"].is_object() {
             for r in 0..N_RESOURCES {
-                hands[p][r] = count(&player["hand"][sgn::RESOURCE_NAMES[r]], "hand")?;
-                unseen_cards[r] = unseen_cards[r].saturating_sub(hands[p][r]);
+                ps.hand[r] = count(&player["hand"][sgn::RESOURCE_NAMES[r]], "hand")?;
             }
         } else {
-            hand_sizes[p] = count(&player["hand_size"], "hand_size")? as u32;
+            ps.hand[WOOD as usize] = count(&player["hand_size"], "hand_size")?;
         }
         if player["development"].is_object() {
             for k in 0..N_DEV_KINDS {
-                devs[p][k] = count(&player["development"][sgn::DEV_NAMES[k]], "development")?;
-                unseen_devs[k] = unseen_devs[k].saturating_sub(devs[p][k]);
+                ps.devs[k] = count(&player["development"][sgn::DEV_NAMES[k]], "development")?;
             }
             if let Ok(vp) = count(&player["vp"], "vp") {
-                s.players[p].vps = vp;
+                ps.vps = vp;
             }
         } else {
-            dev_sizes[p] = count(&player["development_size"], "development_size")? as u32;
+            ps.devs[KNIGHT as usize] = count(&player["development_size"], "development_size")?;
         }
     }
-
-    deal(rng, &mut unseen_cards, hand_sizes, &mut hands);
-    deal(rng, &mut unseen_devs, dev_sizes, &mut devs);
-    for p in 0..N_PLAYERS {
-        s.players[p].hand = hands[p];
-        s.players[p].devs = devs[p];
-    }
-    // What is left of the unseen development cards is the deck. Trim it to the
-    // size the referee reports: a referee may not count every played card.
-    let mut left: u32 = unseen_devs.iter().map(|&n| n as u32).sum();
-    while left > deck_total {
-        catan_core::rng::draw_weighted(rng, &mut unseen_devs);
-        left -= 1;
-    }
-    s.dev_deck = unseen_devs;
 
     s.robber = sgn::hex_id(&view["robber"]).ok_or("state: robber off the board")?;
     s.current = seat_of(&view["current"])? as u8;
@@ -325,6 +278,7 @@ mod tests {
     use crate::board::benchmark_board;
     use crate::policy::BuiltinKind;
     use catan_core::policy::Policy;
+    use catan_obs::{BeliefTracker, ObserverView};
 
     #[test]
     fn a_view_reads_back_to_everything_the_seat_knows() {
@@ -332,7 +286,6 @@ mod tests {
             let board = benchmark_board(seed);
             let mut table = Table::new(seed, &board);
             let mut policy = BuiltinKind::Weighted.build(seed);
-            let mut rng = seed + 1;
             while table.state.phase != Phase::GameOver && table.turns() < 200 {
                 let s = table.state;
                 let me = s.current;
@@ -346,7 +299,7 @@ mod tests {
                         .into_iter()
                         .map(|m| m.0)
                         .collect();
-                    let r = decode(&view, &board, &legal, &mut rng).unwrap();
+                    let r = decode(&view, &board, &legal).unwrap();
                     assert_eq!(r.phase, s.phase);
                     assert_eq!(r.current, s.current);
                     assert_eq!(r.owner(), s.owner());
@@ -372,16 +325,11 @@ mod tests {
                             assert_eq!(a.vps, b.vps);
                         }
                     }
-                    // The invented cards still add up to the real totals.
-                    for res in 0..N_RESOURCES {
-                        let held: u32 = r.players.iter().map(|p| p.hand[res] as u32).sum();
-                        assert_eq!(held + r.bank[res] as u32, 19, "seed {seed}");
-                    }
                     let deck = |g: &GameState| g.dev_deck.iter().map(|&n| n as u32).sum::<u32>();
                     assert_eq!(deck(&r), deck(&s));
                 }
                 let la = catan_core::rules::generate(&s);
-                let k = policy.choose(&s, &board, &la, la.count());
+                let k = policy.choose(PlayerView::to_act(&s), &board, &la, la.count());
                 table.apply(la.select(k));
             }
         }
@@ -404,6 +352,44 @@ mod tests {
         let full = encode(&table, None);
         assert_eq!(full["players"][2]["hand"]["lumber"], 3);
         assert_eq!(full["players"][2]["vp"], 1);
+    }
+
+    /// The gate of issue #20 for external agents with `needs: view`: deal again
+    /// everything the seat cannot see, dice included, and not a byte moves.
+    #[test]
+    fn a_view_does_not_change_with_what_the_seat_cannot_see() {
+        let (mut positions, mut changed, mut rng) = (0, 0, 20);
+        for seed in 0..12 {
+            let board = benchmark_board(seed);
+            let mut table = Table::new(seed, &board);
+            let mut policy = BuiltinKind::Weighted.build(seed);
+            let mut actions = 0u32;
+            while table.state.phase != Phase::GameOver && table.turns() < 200 {
+                let s = table.state;
+                if actions.is_multiple_of(11) {
+                    let me = (actions / 11 % 4) as u8;
+                    let seen = ObserverView::of(&s, me);
+                    let mut other = table.clone();
+                    other.state =
+                        BeliefTracker::from_view(&seen).determinize(&seen, &board, &mut rng);
+                    assert_eq!(
+                        encode(&table, Some(me)),
+                        encode(&other, Some(me)),
+                        "seed {seed}, action {actions}"
+                    );
+                    positions += 1;
+                    changed += u32::from(encode(&table, None) != encode(&other, None));
+                }
+                let la = catan_core::rules::generate(&s);
+                let k = policy.choose(PlayerView::to_act(&s), &board, &la, la.count());
+                table.apply(la.select(k));
+                actions += 1;
+            }
+        }
+        assert!(
+            changed > positions / 3,
+            "only {changed} of {positions} positions were actually reshuffled"
+        );
     }
 
     #[test]
