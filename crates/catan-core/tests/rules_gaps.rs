@@ -315,6 +315,19 @@ fn rolling_a_seven_with_small_hands_goes_straight_to_the_robber() {
     assert_eq!(s.players[2].hand_size(), 7, "seven cards are safe");
 }
 
+/// A referee with its own dice resolves the sum it threw, and the state's
+/// generator, which `==` compares, does not move.
+#[test]
+fn a_roll_given_from_outside_leaves_the_generator_alone() {
+    let (b, s) = at_the_roll(1);
+    let mut after = s;
+    rules::resolve_roll(&mut after, &b, 7);
+    assert_eq!(after.phase, Phase::MoveRobber);
+    after.phase = Phase::Roll;
+    after.turn_flags &= !flags::ROLLED;
+    assert!(after == s, "something besides the phase and the flag moved");
+}
+
 /// A roll that is not seven pays out and moves to `Main`, through `apply`.
 #[test]
 fn rolling_anything_else_pays_out_and_opens_the_main_phase() {

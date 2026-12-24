@@ -71,10 +71,19 @@ pub const fn accept_zone(n: u32) -> u64 {
     ((1u64 << 32) / n as u64) * n as u64
 }
 
+/// Two six-sided dice. Returns both faces, each 1..=6.
+#[inline]
+pub fn roll_2d6_faces(state: &mut u64) -> (u8, u8) {
+    let first = below(state, 6) as u8 + 1;
+    let second = below(state, 6) as u8 + 1;
+    (first, second)
+}
+
 /// Two six-sided dice. Returns the sum, 2..=12.
 #[inline]
 pub fn roll_2d6(state: &mut u64) -> u8 {
-    (below(state, 6) + below(state, 6)) as u8 + 2
+    let (first, second) = roll_2d6_faces(state);
+    first + second
 }
 
 /// Draw one card from a deck held as counts, returning its kind.

@@ -387,14 +387,8 @@ pub fn apply(s: &mut GameState, board: &Board, a: Action) {
 
         Phase::Roll => match a.kind() {
             K_ROLL => {
-                s.turn_flags |= flags::ROLLED;
-                let roll = s.roll_dice();
-                if roll == 7 {
-                    begin_seven(s);
-                } else {
-                    production::distribute(s, board, roll);
-                    s.phase = Phase::Main;
-                }
+                let sum = s.roll_dice();
+                resolve_roll(s, board, sum);
             }
             k if play_dev_card(s, p, k) => {}
             k => illegal(k, Phase::Roll),
@@ -632,14 +626,32 @@ fn play_knight(s: &mut GameState, p: usize) {
     s.phase = Phase::MoveRobber;
 }
 
+/// Resolve a roll of the dice whose sum is `sum`: everything [`apply`] does for
+/// `K_ROLL` except throwing them.
+///
+/// For a caller that brings its own dice, such as a referee or a replay of
+/// another engine's game. It must be legal to roll (`Phase::Roll`), and the
+/// state's generator is left where it was.
+#[inline]
+pub fn resolve_roll(s: &mut GameState, board: &Board, sum: u8) {
+    debug_assert_eq!(s.phase, Phase::Roll, "rolled outside the roll phase");
+    debug_assert!((2..=12).contains(&sum), "two dice cannot show {sum}");
+    s.turn_flags |= flags::ROLLED;
+    if sum == 7 {
+        begin_seven(s);
+    } else {
+        production::distribute(s, board, sum);
+        s.phase = Phase::Main;
+    }
+}
+
 /// Open the seven: hand the first over-full seat the discard, or go straight to
 /// the robber if nobody is over the limit.
 ///
-/// Public because it is the only honest way to build a `Phase::Discard` state
-/// from outside — the phase carries `discard_owed`, and a fixture that sets the
-/// phase without it is a state the engine cannot reach. The replay harness at M3
-/// needs the same entry point, since it injects Catanatron's dice rather than
-/// rolling its own.
+/// Public because it builds a `Phase::Discard` state from outside without
+/// naming a roll — the phase carries `discard_owed`, and a fixture that sets the
+/// phase without it is a state the engine cannot reach. Callers with dice of
+/// their own want [`resolve_roll`].
 ///
 /// Being that entry point means stating what it is entitled to assume, or the
 /// unreachable state just moves: the dice are thrown, the turn is past setup, and
