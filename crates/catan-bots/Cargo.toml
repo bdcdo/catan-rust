@@ -1,0 +1,29 @@
+[package]
+name = "catan-bots"
+description = "Evaluators, baseline bots and search over catan-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# MIT, except the files ported from Catanatron (see the root README).
+license = "MIT AND GPL-3.0-or-later"
+
+[lib]
+bench = false
+
+[dependencies]
+catan-core.workspace = true
+catan-obs.workspace = true
+
+[dev-dependencies]
+serde_json = "1"
+criterion = { version = "0.7", default-features = false, features = [
+    "cargo_bench_support",
+] }
+
+[[bin]]
+name = "ladder"
+bench = false
+
+[[bench]]
+name = "decide"
+harness = false
