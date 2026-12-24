@@ -9,8 +9,8 @@ use catan_core::state::{GameState, PHASE_NAMES, PlayerState};
 use catan_core::topology::*;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let ports = match port_layout(&args) {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let ports = match take_ports(&mut args) {
         Ok(ports) => ports,
         Err(message) => {
             eprintln!("{message}");
@@ -19,8 +19,7 @@ fn main() -> ExitCode {
     };
     match args.first().map(String::as_str) {
         Some("dump") => {
-            let what = args.get(1).map(String::as_str);
-            cmd_dump(what.filter(|w| !w.starts_with("--")), ports);
+            cmd_dump(args.get(1).map(String::as_str), ports);
             ExitCode::SUCCESS
         }
         Some("size") => {
@@ -114,12 +113,17 @@ fn flag_value(args: &[String], name: &str, default: u64) -> u64 {
         .unwrap_or(default)
 }
 
-/// The `--ports` flag, `classic` when absent.
-fn port_layout(args: &[String]) -> Result<PortLayout, String> {
-    match args.iter().position(|a| a == "--ports") {
-        None => Ok(PortLayout::default()),
-        Some(i) => args.get(i + 1).map_or("", String::as_str).parse(),
+/// Remove `--ports <layout>` from `args`; `classic` when it is not there.
+fn take_ports(args: &mut Vec<String>) -> Result<PortLayout, String> {
+    if args.iter().any(|a| a.starts_with("--ports=")) {
+        return Err("write --ports <layout>, with a space".into());
     }
+    let Some(i) = args.iter().position(|a| a == "--ports") else {
+        return Ok(PortLayout::default());
+    };
+    let ports = args.get(i + 1).map_or("", String::as_str).parse()?;
+    args.drain(i..i + 2);
+    Ok(ports)
 }
 
 fn cmd_playout(args: &[String], ports: PortLayout) {

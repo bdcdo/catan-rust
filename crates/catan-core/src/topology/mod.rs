@@ -67,7 +67,7 @@ pub enum PortLayout {
     /// The classic board's harbor positions, the ones other Catan engines use.
     #[default]
     Classic,
-    /// The classic ring moved three edges back along [`COASTLINE`]: the same
+    /// The classic ring moved three edges forward along [`COASTLINE`]: the same
     /// spacing against different hexes. `catan-core` dealt only this one before
     /// the classic layout existed.
     Shifted,

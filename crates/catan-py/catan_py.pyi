@@ -52,7 +52,7 @@ class VecEnv:
 
     `ports`: where the nine harbors sit, on any `board`. "classic" is the
     classic board's positions; "shifted" moves that ring three coastal edges
-    back.
+    forward.
 
     Every `step` applies one agent action per env, then plays forced moves and
     all other seats in Rust until each env has another agent decision.

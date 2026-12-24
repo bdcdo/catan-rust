@@ -149,9 +149,10 @@ def test_the_mock_deals_the_chosen_ports():
         assert set(env.games[0].port) == {v for e in edges for v in topo.EDGE_ENDS[e]}
 
 
-def test_unknown_ports_fail_before_training():
-    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | {"ports": "modern"}
-    with pytest.raises(ValueError, match="ports"):
+@pytest.mark.parametrize("change", [{"ports": "modern"}, {"port": "shifted"}])
+def test_unknown_ports_fail_before_training(change):
+    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | change
+    with pytest.raises(ValueError, match="port"):
         run.validate_config(config)
 
 
@@ -169,5 +170,6 @@ def test_the_config_picks_the_ports_of_every_env(tmp_path, monkeypatch):
         "stages": {"ppo": {"share": 1.0, "num_envs": 2, "iterations": 1}},
         "eval": {"num_envs": 2, "max_blocks": 1},
     }
-    run.run_experiment(config, tmp_path, device="cpu")
+    record = run.run_experiment(config, tmp_path, device="cpu")
     assert dealt == ["shifted", "shifted"]
+    assert record["ports"] == "shifted"

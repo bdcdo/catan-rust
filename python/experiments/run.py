@@ -62,11 +62,20 @@ STAGES = {
 }
 
 
+# Every top-level key a config may have; ``parent`` is the ledger's lineage.
+CONFIG_KEYS = {
+    "name", "tier", "env", "seed", "baseline", "stages",
+    "ports", "eval", "model", "budget_seconds", "parent",
+}  # fmt: skip
+
+
 def validate_config(config: dict) -> None:
     """Fail before spending any budget."""
     missing = {"name", "tier", "env", "seed", "baseline", "stages"} - set(config)
     if missing:
         raise ValueError(f"config lacks {sorted(missing)}")
+    if unknown := set(config) - CONFIG_KEYS:
+        raise ValueError(f"unknown keys in config: {sorted(unknown)}")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", config["name"]):
         raise ValueError("name must be lowercase letters, digits and dashes")
     budget_seconds(config["tier"], config.get("budget_seconds"))
@@ -238,6 +247,7 @@ def run_experiment(
         "status": status,
         "started_utc": started.isoformat(timespec="seconds"),
         "commit": commit,
+        "ports": config.get("ports", "classic"),
         "tier": config["tier"],
         "seed": config["seed"],
         "budget_seconds": seconds,

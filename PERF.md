@@ -11,7 +11,8 @@ cargo bench -p catan-core
 
 Every game count below was measured with the ports in the layout now called
 `shifted`, the only one there was then. `playout` deals the classic positions
-unless told `--ports shifted`, and the two play different games.
+unless told `--ports shifted`, and the two play different games. The throughput
+gate and the benches play the default board, so they are on classic ports now.
 
 Benchmark numbers are only comparable within a single runner class, and this
 file holds **three separate measurement sessions on three different machines**.
