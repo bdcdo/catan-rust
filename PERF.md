@@ -554,3 +554,37 @@ MLX keeps freed buffers, and after every batch size from 1 to 256 at 72x6 it was
 holding 5.4 GB. The evaluator limits that cache to 512 MB, under which 100 calls
 of random size run at 7.6 k to 8.2 k positions/s, against 4.1 k to 4.8 k
 without the limit.
+
+### Through `VecEnv.search`
+
+Decisions/s of the IS-MCTS over 64 mid-game positions searched at once, with a
+BoardGNN 72x6 of random weights. The VM is a shared 4-vCPU AMD EPYC (torch
+2.16.0 on the CPU, two quiet runs); the Mac is the A18 Pro above, in use (load
+average 2 to 6, two runs). No CUDA GPU was measured.
+
+| who judges | sims | VM | Mac |
+|---|---:|---:|---:|
+| heuristic | 200 | 6.2 k–7.3 k | |
+| heuristic | 600 | 2.2 k–2.3 k | |
+| network, Rust (`cpu`) | 32 | 380–400 | 119–144 |
+| network, Rust (`cpu`) | 100 | 114–115 | 38–41 |
+| network, torch on the CPU | 32 | 52–67 | |
+| network, torch on the CPU | 100 | 16–19 | |
+| network, MLX on the GPU (`mlx`) | 32 | | 241–253 |
+| network, MLX on the GPU (`mlx`) | 100 | | 63–74 |
+
+A batch holds one position from each game still being searched, 44 to 50 of the
+64 on average. A simulation costs 1.23 to 1.31 network positions, not one: a
+node is judged again when a later deal offers an action that no earlier one did.
+
+As an imitation teacher, the search with the heuristic (200 simulations) against
+`BuildFirstPolicy`, 128 games each, then 240 s of training of a BoardGNN 32x3 on
+the VM's CPU:
+
+| teacher | records | move accuracy | wins against 3 random |
+|---|---:|---:|---:|
+| `BuildFirstPolicy` | 41 597 | 28% | 47% |
+| search | 28 696 | 68% | 98% |
+
+The net taught by the search won 96% of 256 games against three copies of the
+other.

@@ -55,6 +55,15 @@ class ModelConfig:
             **kwargs,
         )
 
+    def input_shapes(self) -> list[tuple[int, ...]]:
+        """One row of hex, vertex, edge and global features, in the order the
+        flat observation holds them."""
+        spec = F.ObsSpec(
+            self.obs_schema, self.f_hex, self.f_vertex, self.f_edge, self.f_global
+        )
+        shapes = spec.shapes()
+        return [shapes[kind] for kind in F.OBS_KEYS[:4]]
+
 
 def mean_adjacency(incidence: np.ndarray) -> torch.Tensor:
     """Row-normalise an incidence matrix so that ``A @ x`` is a mean."""

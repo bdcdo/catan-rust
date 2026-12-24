@@ -182,6 +182,9 @@ while training:
     obs, reward, done, info = env.step(actions)         # same arrays, refilled
 
 catan_py.simulate_batch(["a.ctnn", "b.ctnn", "heuristic", "random"], 10_000, seed=1)
+
+# IS-MCTS for the seat to act in each game: visit counts over the 296 actions.
+visits = env.search(simulations=600, evaluator="heuristic")   # or "net.ctnn", or a callable
 ```
 
 The boundary is crossed once per batch of decisions, with the GIL released
@@ -243,4 +246,6 @@ header:
 - `crates/catan-bots/tests/catanatron/dump.py`
 
 `catan-bots` compiles in the two under `src/`, so redistributing anything that
-links that crate has to follow the GPL. No other crate here depends on it.
+links that crate has to follow the GPL. `catan-py` links it, for
+`VecEnv.search`: a built extension that is passed on to others is under
+GPL-3.0-or-later. No other crate here depends on it.
