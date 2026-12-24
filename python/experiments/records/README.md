@@ -39,7 +39,8 @@ they came from.
    to a new layout, see below.
 2. Change one thing. Set `baseline` to that record's weights and `parent` to its
    id. To go on training that model rather than start a new one, set `init` to
-   the same weights.
+   the same weights. The copied config may already hold an `init`, from the run
+   before: update it, or remove it to start a new model.
 3. Run it at the same tier budget. Commit the record whatever the verdict.
 4. Only an `accepted` record becomes the new baseline.
 
