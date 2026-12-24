@@ -6,9 +6,14 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Only a pull request's runs supersede each other. A push is compared with what
+# `main` was just before it, so a cancelled run would leave its commits unmeasured.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -37,56 +42,46 @@ jobs:
           CATAN_GATE: "1200"
         run: cargo test --profile bench --locked --test throughput_gate -- --ignored --nocapture
 
-  # Relative regression tracking. Criterion on a shared runner is noisy, so this
-  # comments on pull requests and only fails on the default branch.
+  # Relative regression tracking. Runners differ by more than 2x among
+  # themselves, so nothing is compared across runs: this job builds the base
+  # and the head and measures both, turn about, on the one machine it is on.
+  # Like the gate, it blocks on the default branch and only reports on a pull
+  # request.
   criterion:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # `permissions` takes literals only: an expression here makes the whole file
-    # invalid and neither job runs. A fork's `GITHUB_TOKEN` is read-only whatever
-    # this asks for, which `comment-on-alert` below allows for.
-    permissions:
-      contents: write
-      pull-requests: write
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@1.94.1
       - uses: Swatinem/rust-cache@v2
 
-      # The restored target cache can leave `target/criterion` without its
-      # files. Criterion then prints an error in the middle of each result line
-      # and nothing can be parsed. Comparison is against the history below, not
-      # against Criterion's own baseline.
-      - name: Run benchmarks
+      # On a push, what the branch was before it. Otherwise the first parent,
+      # which for a pull request's merge commit is the tip of the target branch.
+      - name: Check out the base
+        env:
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: git worktree add --detach ../base "$BASE"
+
+      # Both are built before either is timed.
+      - name: Measure the base and the head
+        env:
+          CRITERION_HOME: ${{ runner.temp }}/criterion
         run: |
-          rm -rf target/criterion
-          cargo bench -p catan-core --locked -- --output-format bencher | tee bench.txt
+          lscpu | grep 'Model name'
+          for dir in ../base .; do
+            (cd "$dir" && cargo bench -p catan-core --locked --no-run)
+          done
+          for round in 1 2 3; do
+            for side in base head; do
+              dir=.
+              if [ "$side" = base ]; then dir=../base; fi
+              (cd "$dir" && cargo bench -p catan-core --locked -- \
+                --save-baseline "$side-$round" --warm-up-time 1 --measurement-time 2)
+            done
+          done
 
-      # History is a JSON file carried between runs in the Actions cache: the
-      # default branch saves it, pull requests compare against the last save.
-      # A `gh-pages` branch would also publish a website.
-      - uses: actions/cache/restore@v4
-        with:
-          path: bench-history.json
-          key: bench-history-${{ github.run_id }}
-          restore-keys: bench-history-
-
-      - uses: benchmark-action/github-action-benchmark@v1
-        with:
-          tool: cargo
-          output-file-path: bench.txt
-          external-data-json-path: bench-history.json
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          alert-threshold: "130%"
-          # Commenting with a read-only token fails the job.
-          comment-on-alert: ${{ github.event.pull_request.head.repo.fork != true }}
-          fail-on-alert: ${{ github.event_name == 'push' }}
-
-      # Also after an alert, which fails the step above with the new point
-      # already written. Skipping the save there would pin the baseline to the
-      # last run that passed, and every later push would be compared with it.
-      - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        with:
-          path: bench-history.json
-          key: bench-history-${{ github.run_id }}
+      - name: Compare
+        run: python3 -I .github/bench-compare.py "${{ runner.temp }}/criterion"
