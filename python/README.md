@@ -29,11 +29,19 @@ engine's.
   `MockCatanEnv`, a reduced game (no development cards, discards, longest road
   or largest army; 5 VP) for tests without a Rust build. Its records are
   `smoke`.
+- **Ports.** A config's `"ports"` key is `"classic"` (the default) or
+  `"shifted"`, the engine's two harbor layouts, for training and evaluation on
+  both environments. A config that reads weights or datasets must write it out.
+- **Starting weights.** `"init": "<weights.ctnn>"` starts the run from a trained
+  model instead of a new one, for instance to train on `classic` and then on
+  `shifted` (`experiments/records/README.md`).
 - **Expert Iteration** runs on both. On the engine it searches inside Rust
   (`VecEnv.search`, see below); on the mock, with `exiter.RootSearch`, a one-ply
   PUCT over copies of the game.
 - **Modal** builds `catan-py` into its image from the local checkout, so both
-  environments run there.
+  environments run there. It does not upload files: a config that sets `init`,
+  `ppo.anchor` or `imitation.data`, or a weights `baseline`, has to run
+  elsewhere.
 - **Features.** The model defaults to the widths of `catan_obs::encode` (#30,
   schema 1: 19/25/6/190). The mock has its own smaller layout, schema 0, and
   weights trained on it cannot be mistaken for real ones.

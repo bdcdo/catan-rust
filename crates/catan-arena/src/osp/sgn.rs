@@ -14,8 +14,6 @@ use catan_core::topology::coords::{CORNER_OFFSETS, hex_center};
 use catan_core::topology::*;
 use serde_json::{Value, json};
 
-use crate::board::set_harbors;
-
 pub type Hex = (i8, i8);
 pub type Intersection = [Hex; 3];
 pub type Path = [Intersection; 2];
@@ -237,15 +235,16 @@ pub fn read_board(v: &Value) -> Result<Board, String> {
     // `Board` keeps its harbors in coastline order.
     harbors.sort_unstable();
     let kinds = std::array::from_fn(|i| harbors[i].2);
-    let mut board = Board::new(hex_resource, numbers, kinds);
-    set_harbors(&mut board, std::array::from_fn(|i| harbors[i].1));
-    Ok(board)
+    // The referee's harbors need not be where `new` puts them.
+    let edges = std::array::from_fn(|i| harbors[i].1);
+    Ok(Board::new(hex_resource, numbers, kinds).with_port_edges(edges))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::board::benchmark_board;
+    use catan_core::PortLayout;
 
     #[test]
     fn every_intersection_and_path_round_trips() {
@@ -292,10 +291,14 @@ mod tests {
 
     #[test]
     fn a_board_survives_the_trip() {
-        for seed in 0..40 {
-            let board = benchmark_board(seed);
-            let back = read_board(&board_json(&board)).unwrap();
-            assert_eq!(back, board);
+        // The shifted layout is not where `Board::new` puts the harbors, so it
+        // shows they are read from the message.
+        for ports in PortLayout::ALL {
+            for seed in 0..40 {
+                let board = benchmark_board(seed).with_port_layout(ports);
+                let back = read_board(&board_json(&board)).unwrap();
+                assert_eq!(back, board);
+            }
         }
     }
 

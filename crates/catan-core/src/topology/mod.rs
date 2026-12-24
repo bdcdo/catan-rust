@@ -57,38 +57,59 @@ pub const COASTLINE: [u8; N_COASTAL] = T.coastline;
 
 /// Where the 9 ports sit along the 30-edge coastline.
 ///
-/// Nine ports over thirty coastal edges leaves twenty-one free edges, which the
-/// physical board distributes as six gaps of two and three gaps of three — the
-/// repeating `2, 2, 3` pattern below. A gap of at least two guarantees no two
-/// ports share an intersection, which is the property the rules actually
-/// depend on.
-///
-/// The rotation of this pattern relative to a printed board is arbitrary (a
-/// board can be turned round), but the *arrangement* is not. Verified against
-/// Catanatron's port map at M3.
-const PORT_COASTAL_INDEX: [usize; N_PORTS] = [0, 3, 6, 10, 13, 16, 20, 23, 26];
+/// Both layouts space them alike: six gaps of two free edges and three gaps of
+/// three, the repeating `2, 2, 3` pattern. A gap of at least two guarantees no
+/// two ports share an intersection, which is the property the rules actually
+/// depend on. They differ in where on the coast that ring starts, and no
+/// symmetry of the board turns one into the other.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum PortLayout {
+    /// The classic board's harbor positions, the ones other Catan engines use.
+    #[default]
+    Classic,
+    /// The classic ring moved three edges forward along [`COASTLINE`]: the same
+    /// spacing against different hexes. `catan-core` dealt only this one before
+    /// the classic layout existed.
+    Shifted,
+}
 
-/// Edge ids carrying a port, in coastline order.
-pub const PORT_EDGES: [u8; N_PORTS] = {
-    let mut out = [NONE; N_PORTS];
-    let mut i = 0;
-    while i < N_PORTS {
-        out[i] = COASTLINE[PORT_COASTAL_INDEX[i]];
-        i += 1;
-    }
-    out
-};
+impl PortLayout {
+    pub const ALL: [PortLayout; 2] = [PortLayout::Classic, PortLayout::Shifted];
 
-/// The two intersections of each port, as a mask.
-pub const PORT_INTERSECTIONS: [u64; N_PORTS] = {
-    let mut out = [0u64; N_PORTS];
-    let mut i = 0;
-    while i < N_PORTS {
-        out[i] = EDGE_END_MASK[PORT_EDGES[i] as usize];
-        i += 1;
+    /// The name [`FromStr`](core::str::FromStr) reads.
+    pub const fn name(self) -> &'static str {
+        match self {
+            PortLayout::Classic => "classic",
+            PortLayout::Shifted => "shifted",
+        }
     }
-    out
-};
+
+    /// Edge ids carrying a port, in coastline order.
+    pub const fn edges(self) -> [u8; N_PORTS] {
+        let at: [usize; N_PORTS] = match self {
+            PortLayout::Classic => [0, 3, 7, 10, 13, 17, 20, 23, 27],
+            PortLayout::Shifted => [0, 3, 6, 10, 13, 16, 20, 23, 26],
+        };
+        let mut out = [NONE; N_PORTS];
+        let mut i = 0;
+        while i < N_PORTS {
+            out[i] = COASTLINE[at[i]];
+            i += 1;
+        }
+        out
+    }
+}
+
+impl core::str::FromStr for PortLayout {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<PortLayout, String> {
+        PortLayout::ALL
+            .into_iter()
+            .find(|layout| layout.name() == s)
+            .ok_or_else(|| format!("ports must be classic or shifted, not {s:?}"))
+    }
+}
 
 const _: () = {
     // The coastline is a permutation of the boundary edges.
@@ -120,16 +141,21 @@ const _: () = {
 
     // No two ports share an intersection. This is the invariant that matters:
     // a settlement can only ever grant one port per corner it sits on.
-    let mut used = 0u64;
-    let mut i = 0;
-    while i < N_PORTS {
-        let m = PORT_INTERSECTIONS[i];
-        assert!(m.count_ones() == 2);
-        assert!(used & m == 0, "two ports share an intersection");
-        used |= m;
-        i += 1;
+    let mut l = 0;
+    while l < PortLayout::ALL.len() {
+        let edges = PortLayout::ALL[l].edges();
+        let mut used = 0u64;
+        let mut i = 0;
+        while i < N_PORTS {
+            let m = EDGE_END_MASK[edges[i] as usize];
+            assert!(m.count_ones() == 2);
+            assert!(used & m == 0, "two ports share an intersection");
+            used |= m;
+            i += 1;
+        }
+        assert!(used.count_ones() == 18, "9 ports touch 18 distinct corners");
+        l += 1;
     }
-    assert!(used.count_ones() == 18, "9 ports touch 18 distinct corners");
 };
 pub const HEX_COORDS: [(i8, i8); N_HEXES] = T.hex_coords;
 pub const VERTEX_COORDS: [(i32, i32); N_INTERSECTIONS] = T.vertex_coords;

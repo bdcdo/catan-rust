@@ -216,3 +216,36 @@ def test_a_search_that_overflows_asks_for_a_reset(tmp_path):
         env.step(legal_actions(obs["action_mask"], rng))
     obs, info = env.reset()
     assert (info["seat"] == 0).all()
+
+
+# The classic board's nine harbors, as corner pairs.
+CLASSIC_HARBORS = [0, 1, 3, 5, 10, 11, 15, 16, 26, 32, 33, 38, 42, 46, 47, 49, 51, 52]
+
+
+def harbor_corners(**kwargs):
+    env = catan_py.VecEnv(2, shuffle_seats=False, **kwargs)
+    obs, _ = env.reset(seeds=[1, 2])
+    # Vertex features 9..15 are the port kind.
+    return [np.flatnonzero(v[:, 9:15].any(axis=1)).tolist() for v in obs["vertex"]]
+
+
+@pytest.mark.parametrize("board", ["standard", "shuffled", "random_spiral", "random_tokens"])
+def test_ports_are_classic_unless_asked_otherwise(board):
+    assert harbor_corners(board=board) == [CLASSIC_HARBORS] * 2
+    assert harbor_corners(board=board, ports="classic") == [CLASSIC_HARBORS] * 2
+    shifted = harbor_corners(board=board, ports="shifted")
+    assert shifted[0] == shifted[1] != CLASSIC_HARBORS
+    assert len(shifted[0]) == 18
+
+
+def test_ports_reach_simulate_batch():
+    players = ["value"] * 4
+    classic = catan_py.simulate_batch(players, 50, seed=4, board="standard")
+    shifted = catan_py.simulate_batch(players, 50, seed=4, board="standard", ports="shifted")
+    assert classic == catan_py.simulate_batch(players, 50, seed=4, board="standard", ports="classic")
+    assert classic != shifted
+    for bad in (dict(ports="flat_earth"), dict(ports="Classic")):
+        with pytest.raises(ValueError, match="ports"):
+            catan_py.simulate_batch(players, 1, **bad)
+        with pytest.raises(ValueError, match="ports"):
+            catan_py.VecEnv(1, **bad)

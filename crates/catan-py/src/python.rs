@@ -262,7 +262,12 @@ fn lineup_from(
     }
 }
 
-fn parse_settings(board: &str, best_rate_only: bool, max_actions: u32) -> PyResult<Settings> {
+fn parse_settings(
+    board: &str,
+    ports: &str,
+    best_rate_only: bool,
+    max_actions: u32,
+) -> PyResult<Settings> {
     let board = match board {
         "shuffled" => BoardMode::Shuffled,
         "random_spiral" => BoardMode::RandomSpiral,
@@ -277,6 +282,7 @@ fn parse_settings(board: &str, best_rate_only: bool, max_actions: u32) -> PyResu
     };
     Ok(Settings {
         board,
+        ports: ports.parse().map_err(value_err)?,
         best_rate_only,
         max_actions,
     })
@@ -466,6 +472,7 @@ impl PyVecEnv {
         shuffle_seats = true,
         auto_reset = true,
         board = "shuffled",
+        ports = "classic",
         best_rate_only = false,
         max_actions = MAX_ACTIONS,
         n_threads = None,
@@ -480,6 +487,7 @@ impl PyVecEnv {
         shuffle_seats: bool,
         auto_reset: bool,
         board: &str,
+        ports: &str,
         best_rate_only: bool,
         max_actions: u32,
         n_threads: Option<usize>,
@@ -490,7 +498,7 @@ impl PyVecEnv {
             lineup: lineup_from(opponents, seats)?,
             shuffle_seats,
             auto_reset,
-            settings: parse_settings(board, best_rate_only, max_actions)?,
+            settings: parse_settings(board, ports, best_rate_only, max_actions)?,
             n_threads,
         })
         .map_err(value_err)?;
@@ -677,6 +685,7 @@ impl PyVecEnv {
     *,
     rotate_seats = true,
     board = "shuffled",
+    ports = "classic",
     max_actions = MAX_ACTIONS,
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -688,13 +697,14 @@ fn simulate_batch<'py>(
     n_threads: Option<usize>,
     rotate_seats: bool,
     board: &str,
+    ports: &str,
     max_actions: u32,
 ) -> PyResult<Bound<'py, PyDict>> {
     let lineup = lineup(parse_seats(&players)?)?;
     if lineup.iter().any(|s| matches!(s, Seat::Agent)) {
         return Err(value_err("simulate_batch cannot seat an agent; use VecEnv"));
     }
-    let settings = parse_settings(board, false, max_actions)?;
+    let settings = parse_settings(board, ports, false, max_actions)?;
     let pool = build_pool(n_threads).map_err(value_err)?;
     let batch = py.detach(|| {
         let run = || sim::simulate_batch(&lineup, n_games, seed, rotate_seats, &settings);

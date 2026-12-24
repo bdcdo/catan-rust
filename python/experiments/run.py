@@ -9,6 +9,7 @@ hardware, commit, per-stage metrics and the match against the baseline.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import importlib.util
 import json
@@ -16,7 +17,7 @@ import os
 import platform
 import re
 import subprocess
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +25,7 @@ import numpy as np
 import torch
 
 from catan_train import data as D
+from catan_train import topology
 from catan_train.budget import Budget
 from catan_train.catan_env import CatanEnv
 from catan_train.ctnn import export_ctnn, load_ctnn
@@ -75,16 +77,34 @@ STAGES = {
 }
 
 
+REQUIRED_KEYS = {"name", "tier", "env", "seed", "baseline", "stages"}
+# ``parent`` is the ledger's lineage; ``init`` is the weights to start from.
+CONFIG_KEYS = REQUIRED_KEYS | {"ports", "eval", "model", "init", "budget_seconds", "parent"}
+
+
+def ports_of(config: dict) -> str:
+    return config.get("ports", "classic")
+
+
+def env_factory(config: dict):
+    """Builds the config's environment, given a number of envs."""
+    return functools.partial(ENVS[config["env"]], ports=ports_of(config))
+
+
 def validate_config(config: dict) -> None:
     """Fail before spending any budget."""
-    missing = {"name", "tier", "env", "seed", "baseline", "stages"} - set(config)
+    missing = REQUIRED_KEYS - set(config)
     if missing:
         raise ValueError(f"config lacks {sorted(missing)}")
+    if unknown := set(config) - CONFIG_KEYS:
+        raise ValueError(f"unknown keys in config: {sorted(unknown)}")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", config["name"]):
         raise ValueError("name must be lowercase letters, digits and dashes")
     budget_seconds(config["tier"], config.get("budget_seconds"))
     if config["env"] not in ENVS:
         raise ValueError(f"unknown env {config['env']!r}, have {sorted(ENVS)}")
+    if ports_of(config) not in topology.PORT_EDGES:
+        raise ValueError(f"unknown ports {config['ports']!r}, have {sorted(topology.PORT_EDGES)}")
     for stage, d in config["stages"].items():
         if stage not in STAGES:
             raise ValueError(f"unknown stage {stage!r}, have {sorted(STAGES)}")
@@ -92,6 +112,10 @@ def validate_config(config: dict) -> None:
         _check_keys(f"stage {stage!r}", d, cls, extra)
         if not d.get("share", 0) > 0:
             raise ValueError(f"stage {stage!r} needs a positive share")
+    # Weights and datasets carry no layout, and those from before the key existed
+    # were made on "shifted": they must not meet the default unannounced.
+    if (files := input_files(config)) and "ports" not in config:
+        raise ValueError(f"a config that reads {files} needs 'ports', the layout to play them on")
     env = ENVS[config["env"]]
     imitation, exit_ = (config["stages"].get(s, {}) for s in ("imitation", "exit"))
     teacher = imitation.get("teacher", TEACHERS[0])
@@ -120,6 +144,7 @@ def input_files(config: dict) -> list[str]:
     stages = config["stages"]
     paths = (
         config["baseline"],
+        config.get("init"),
         stages.get("ppo", {}).get("anchor"),
         *stages.get("imitation", {}).get("data", []),
     )
@@ -167,8 +192,12 @@ def load_for(env: str, path: str, device: str) -> BoardGNN:
 def train(
     config: dict, model: BoardGNN, total_seconds: float | None, anchor: BoardGNN | None = None
 ) -> dict:
-    """Run the configured stages in order, each with its share of the budget."""
-    env_cls, seed, stages = ENVS[config["env"]], config["seed"], config["stages"]
+    """Run the configured stages in order, each with its share of the budget.
+
+    Without an ``anchor``, PPO anchors to the model as imitation left it, or as
+    ``init`` gave it; never to random weights.
+    """
+    make_env, seed, stages = env_factory(config), config["seed"], config["stages"]
     metrics = {}
     clock = Budget(total_seconds)
 
@@ -183,7 +212,7 @@ def train(
         if d.get("data"):
             dataset = D.Dataset.cat([D.load(p) for p in d["data"]])
         else:
-            env = env_cls(d.get("num_envs", 16))
+            env = make_env(d.get("num_envs", 16))
             games = d.get("teacher_games", 64)
             if d.get("teacher") == "search":
                 search = NativeSearch(simulations=d.get("teacher_simulations", 200))
@@ -196,22 +225,40 @@ def train(
         m = train_imitation(model, dataset, _pick(ImitationConfig, d), budget, seed)
         metrics["imitation"] = m | {"records": len(dataset), "seconds": budget.elapsed()}
         del dataset  # the later stages never read it
-        if anchor is None and m["steps"]:  # never anchor to random weights
-            anchor = model
 
     if d := stages.get("ppo"):
+        trained = metrics.get("imitation", {}).get("steps")
+        if anchor is None and (trained or config.get("init")):
+            anchor = model
         budget = stage_budget(d)
-        env = env_cls(d.get("num_envs", 16))
+        env = make_env(d.get("num_envs", 16))
         m = train_ppo(model, env, _pick(PPOConfig, d), anchor, budget, seed)
         metrics["ppo"] = m | {"seconds": budget.elapsed()}
 
     if d := stages.get("exit"):
         budget = stage_budget(d)
-        env = env_cls(d.get("num_envs", 16))
+        env = make_env(d.get("num_envs", 16))
         search = search_for(env, model, d.get("simulations", 32), d.get("evaluator"))
         m = train_exit(model, env, _pick(ExItConfig, d), search, budget, seed)
         metrics["exit"] = m | {"seconds": budget.elapsed()}
     return metrics
+
+
+def starting_model(config: dict, device: str) -> BoardGNN:
+    """The model the first stage trains: ``init``'s weights, or new ones."""
+    env, asked = config["env"], config.get("model", {})
+    if not (path := config.get("init")):
+        return BoardGNN(ModelConfig.for_spec(ENVS[env].obs_spec, **asked)).to(device)
+    model = load_for(env, path, device)
+    if replace(model.config, **asked) != model.config:
+        raise ValueError(f"'model' asks for {asked}, but {path} is {asdict(model.config)}")
+    return model
+
+
+def fingerprint(path: str | Path) -> dict:
+    """What a record says about a weights file."""
+    path = Path(path)
+    return {"file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
 def run_experiment(
@@ -238,9 +285,8 @@ def run_experiment(
     )
     path = config["stages"].get("ppo", {}).get("anchor")
     anchor = load_for(config["env"], path, device) if path else None
-
-    spec = ENVS[config["env"]].obs_spec
-    model = BoardGNN(ModelConfig.for_spec(spec, **config.get("model", {}))).to(device)
+    model = starting_model(config, device)
+    init = fingerprint(config["init"]) if config.get("init") else None
     clock = Budget(seconds)
     metrics = train(config, model, seconds, anchor)
     train_seconds = clock.elapsed()
@@ -252,7 +298,7 @@ def run_experiment(
     export_ctnn(model, weights)
 
     e = dict(config.get("eval", {}))
-    env = ENVS[config["env"]](e.pop("num_envs", 16))
+    env = env_factory(config)(e.pop("num_envs", 16))
     max_blocks = e.pop("max_blocks", 256)
     result = evaluate(
         env, NetworkPolicy(model.eval()), opponent, SPRT(**e), max_blocks, config["seed"] + 1
@@ -268,6 +314,7 @@ def run_experiment(
         "status": status,
         "started_utc": started.isoformat(timespec="seconds"),
         "commit": commit,
+        "ports": ports_of(config),
         "tier": config["tier"],
         "seed": config["seed"],
         "budget_seconds": seconds,
@@ -277,10 +324,8 @@ def run_experiment(
         "hardware_in_tier": gpu_in_tier(config["tier"], hw["gpu"]),
         "params": n_params(model),
         "model": asdict(model.config),
-        "weights": {
-            "file": weights.name,
-            "sha256": hashlib.sha256(weights.read_bytes()).hexdigest(),
-        },
+        "init": init,
+        "weights": fingerprint(weights),
         "metrics": metrics,
         "eval": {"baseline": baseline} | result,
         "config": config,

@@ -11,7 +11,9 @@ use catan_core::event::apply_observed;
 use catan_core::policy::{Policy, RandomPolicy};
 use catan_core::sim::{MAX_ACTIONS, Stats};
 use catan_core::topology::{N_EDGES, N_HEXES, N_INTERSECTIONS};
-use catan_core::{Board, GameState, LegalActions, N_PLAYERS, Phase, PlayerView, rng, rules};
+use catan_core::{
+    Board, GameState, LegalActions, N_PLAYERS, Phase, PlayerView, PortLayout, rng, rules,
+};
 use catan_nn::{Arch, Header, Network, Observation, Output, Scratch};
 use catan_obs::{
     BeliefTracker, EncodeOptions, F_E, F_G, F_H, F_V, GraphObsMut, OBS_SCHEMA, ObserverView,
@@ -103,6 +105,8 @@ pub enum BoardMode {
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
     pub board: BoardMode,
+    /// Where the ports sit, on every [`BoardMode`].
+    pub ports: PortLayout,
     /// Mask maritime trades that a better rate for the same cards makes
     /// wasteful. They stay legal if submitted.
     pub best_rate_only: bool,
@@ -113,6 +117,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             board: BoardMode::Shuffled,
+            ports: PortLayout::default(),
             best_rate_only: false,
             max_actions: MAX_ACTIONS,
         }
@@ -218,7 +223,8 @@ impl Table {
             BoardMode::RandomSpiral => Board::random_spiral(board_seed),
             BoardMode::RandomTokens => Board::random_tokens(board_seed),
             BoardMode::Standard => Board::standard(),
-        };
+        }
+        .with_port_layout(settings.ports);
         let state = GameState::new(seed, &board);
         let seats: [Seat; N_PLAYERS] = std::array::from_fn(|s| lineup[players[s] as usize].clone());
         let trackers = std::array::from_fn(|s| {

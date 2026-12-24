@@ -70,7 +70,7 @@ fn m2_throughput_gate() {
     // +19.7% (960.7 -> 1180.5 at the reporting seed). A band that a full revert
     // of that change fits inside is not a rules-bug detector.
     //
-    // So: +/- 8% around the measured 1192 at this seed. The noise this has to
+    // So: +/- 8% around the measured 1197 at this seed. The noise this has to
     // absorb is seed variation over GAMES, not machine speed -- actions/game is
     // deterministic in the seed and does not depend on the runner at all -- and
     // over 400 games that is well inside a percent. Anything that moves this
@@ -78,7 +78,7 @@ fn m2_throughput_gate() {
     let apg = stats.actions_per_game();
     assert!(
         (1100.0..1300.0).contains(&apg),
-        "actions/game is {apg:.0}, outside the band anchored at 1192. That \
+        "actions/game is {apg:.0}, outside the band anchored at 1197. That \
          points at a rules bug rather than a performance problem -- diagnose \
          game length first. If the rules really did change, re-measure and \
          re-anchor the band in the same commit"

@@ -103,12 +103,10 @@ _NEIGHBORS = [
     [a + b - v for a, b in (topo.EDGE_ENDS[e] for e in _VERTEX_EDGES[v])]
     for v in range(topo.N_VERTICES)
 ]
-# Nine ports on the coastal edges, in an arbitrary but fixed spread.
-_PORT_EDGES = [e for e, col in enumerate(topo.incidence_edge_hex()) if col.sum() == 1][::3][:9]
 
 
 class _Game:
-    def __init__(self, seed: int, win_vps: int, max_turns: int):
+    def __init__(self, seed: int, win_vps: int, max_turns: int, port_edges: list[int]):
         self.win_vps, self.max_turns = win_vps, max_turns
         self.rng = np.random.default_rng(seed)
         resources = self.rng.permutation([0] * 4 + [1] * 3 + [2] * 4 + [3] * 4 + [4] * 3 + [5])
@@ -116,8 +114,9 @@ class _Game:
         tokens = iter(_TOKENS)
         self.number = [0 if r == 5 else next(tokens) for r in self.resource]
         kinds = self.rng.permutation([0, 1, 2, 3, 4, 5, 5, 5, 5])
+        self.port_edges = port_edges
         self.port = {}
-        for e, kind in zip(_PORT_EDGES, kinds):
+        for e, kind in zip(port_edges, kinds):
             for v in topo.EDGE_ENDS[e]:
                 self.port[v] = int(kind)
         self.robber = self.resource.index(5)
@@ -307,7 +306,7 @@ class _Game:
         for e in range(topo.N_EDGES):
             if self.road[e] >= 0:
                 obs.edge[i, e, F.EDGE["road_seat"].start + (self.road[e] - me) % 4] = 1
-            obs.edge[i, e, F.EDGE["port"]] = e in _PORT_EDGES
+            obs.edge[i, e, F.EDGE["port"]] = e in self.port_edges
 
         g, G = obs.global_[i], F.GLOBAL
         g[G["own_hand"]] = self.hand[me] / 19
@@ -334,13 +333,21 @@ class MockCatanEnv:
 
     obs_spec = F.MOCK_OBS
 
-    def __init__(self, num_envs: int = 1, win_vps: int = 5, max_turns: int = 120, seed: int = 0):
+    def __init__(
+        self,
+        num_envs: int = 1,
+        win_vps: int = 5,
+        max_turns: int = 120,
+        seed: int = 0,
+        ports: str = "classic",
+    ):
         self.num_envs, self.win_vps, self.max_turns = num_envs, win_vps, max_turns
+        self.port_edges = topo.PORT_EDGES[ports]
         self.reset([seed + i for i in range(num_envs)])
 
     def reset(self, seeds: Sequence[int]) -> None:
         assert len(seeds) == self.num_envs
-        self.games = [_Game(int(s), self.win_vps, self.max_turns) for s in seeds]
+        self.games = [_Game(int(s), self.win_vps, self.max_turns, self.port_edges) for s in seeds]
 
     def observe(self) -> tuple[F.Obs, np.ndarray]:
         obs = F.Obs.zeros(self.num_envs, self.obs_spec)

@@ -61,7 +61,8 @@ per generated position where 5 would do.
 ## Where it landed
 
 M0 through M2 are done. One core, Intel Xeon at 2.80 GHz, 20 000 games at
-seed 1 (`catan-cli playout --games 20000 --seed 1`):
+seed 1 (`catan-cli playout --games 20000 --seed 1 --ports shifted`, the port
+layout in force when these were measured):
 
 | | measured | gate | Catanatron |
 |---|---:|---:|---:|
@@ -201,6 +202,11 @@ A seat played in Rust is any `catan-bots` bot by name (`first`, `random`,
 budget (`"turn:node_budget=200"`), or a checkpoint. `("mcts:iterations=100",
 "net.ctnn")` seats IS-MCTS judged by that checkpoint. The same seed gives the
 same games on any number of threads, so a wall-clock budget is refused.
+
+The nine harbors sit where the classic board has them. `ports="shifted"` (in
+`VecEnv` and `simulate_batch`; `--ports shifted` in `catan-cli` and in
+`catan-arena`'s `duel`, `sprt` and `compare`) moves that ring three coastal edges
+forward, on any board.
 
 `crates/catan-py/bench.py`, on a shared 4-vCPU AMD EPYC VM:
 

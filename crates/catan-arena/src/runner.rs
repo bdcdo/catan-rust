@@ -4,10 +4,11 @@
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use catan_core::Board;
 use catan_core::policy::Policy;
 use catan_core::state::N_PLAYERS;
+use catan_core::{Board, PortLayout};
 
+use crate::board::benchmark_board;
 use crate::game::{self, GameOptions, GameRecord, Player};
 use crate::osp::{ProcessChannel, Remote};
 use crate::policy::{AgentSpec, Builtin};
@@ -19,7 +20,16 @@ pub struct Settings {
     /// Boards to play; with an SPRT, the most to play.
     pub boards: u64,
     pub threads: usize,
+    /// Where the harbors sit; the benchmark protocol has them classic.
+    pub ports: PortLayout,
     pub game: GameOptions,
+}
+
+impl Settings {
+    /// Board `index` of the run.
+    pub(crate) fn board(&self, index: u64) -> Board {
+        benchmark_board(derive(self.seed, Stream::Board, index)).with_port_layout(self.ports)
+    }
 }
 
 /// The seat a built-in name or an `osp:` command stands for.
