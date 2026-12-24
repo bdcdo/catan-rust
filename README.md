@@ -251,7 +251,8 @@ pull request. Both block on `main` and only report on a pull request.
 - **`gate`** is the absolute floor: 1200 games/s, with no stalemate and
   `actions/game` inside its band.
 - **`criterion`** asks whether `catan-core` got slower. On one machine it builds
-  the base (`main` before the push, or the pull request's target) and the head,
+  the base (`main` before the push, or the pull request's target; a manual run
+  takes the last commit's parent) and the head,
   runs each benchmark 20 times a side in alternation, keeps each side's fastest
   and fails over 1.30x.
 

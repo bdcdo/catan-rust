@@ -1,6 +1,8 @@
 """Compare two builds' Criterion results, measured on the same machine.
 
-bench.yml saves each round as a baseline named `base-N` or `head-N`. A side's
+bench.yml saves each round as a baseline named `base-N` or `head-N`. Times are
+per element of the benchmark's throughput (per action, not per batch of games,
+where it says so), so that longer games do not read as a slower engine. A side's
 figure for a benchmark is its fastest round, because whatever else a shared
 runner is doing can only add time. Exits 1 if any benchmark got slower than the
 limit, or if there was nothing to compare.
@@ -22,6 +24,8 @@ def read(root):
         if side in ("base", "head"):
             name = path.parent.parent.relative_to(root).as_posix()
             ns = json.loads(path.read_text())["median"]["point_estimate"]
+            throughput = json.loads(path.with_name("benchmark.json").read_text())["throughput"]
+            ns /= (throughput or {}).get("Elements", 1)
             found.setdefault(name, {}).setdefault(side, []).append(ns)
     return found
 
