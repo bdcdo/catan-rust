@@ -17,7 +17,7 @@ import os
 import platform
 import re
 import subprocess
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -78,8 +78,8 @@ STAGES = {
 
 
 REQUIRED_KEYS = {"name", "tier", "env", "seed", "baseline", "stages"}
-# ``parent`` is the ledger's lineage.
-CONFIG_KEYS = REQUIRED_KEYS | {"ports", "eval", "model", "budget_seconds", "parent"}
+# ``parent`` is the ledger's lineage; ``init`` is the weights to start from.
+CONFIG_KEYS = REQUIRED_KEYS | {"ports", "eval", "model", "init", "budget_seconds", "parent"}
 
 
 def ports_of(config: dict) -> str:
@@ -144,6 +144,7 @@ def input_files(config: dict) -> list[str]:
     stages = config["stages"]
     paths = (
         config["baseline"],
+        config.get("init"),
         stages.get("ppo", {}).get("anchor"),
         *stages.get("imitation", {}).get("data", []),
     )
@@ -191,9 +192,14 @@ def load_for(env: str, path: str, device: str) -> BoardGNN:
 def train(
     config: dict, model: BoardGNN, total_seconds: float | None, anchor: BoardGNN | None = None
 ) -> dict:
-    """Run the configured stages in order, each with its share of the budget."""
+    """Run the configured stages in order, each with its share of the budget.
+
+    Without an ``anchor``, PPO anchors to the model as imitation left it, or as
+    ``init`` gave it; never to random weights.
+    """
     make_env, seed, stages = env_factory(config), config["seed"], config["stages"]
     metrics = {}
+    pretrained = bool(config.get("init"))
     clock = Budget(total_seconds)
 
     # A stage that overruns eats into the next ones, not into the total.
@@ -220,10 +226,11 @@ def train(
         m = train_imitation(model, dataset, _pick(ImitationConfig, d), budget, seed)
         metrics["imitation"] = m | {"records": len(dataset), "seconds": budget.elapsed()}
         del dataset  # the later stages never read it
-        if anchor is None and m["steps"]:  # never anchor to random weights
-            anchor = model
+        pretrained = pretrained or m["steps"] > 0
 
     if d := stages.get("ppo"):
+        if anchor is None and pretrained:
+            anchor = model
         budget = stage_budget(d)
         env = make_env(d.get("num_envs", 16))
         m = train_ppo(model, env, _pick(PPOConfig, d), anchor, budget, seed)
@@ -236,6 +243,23 @@ def train(
         m = train_exit(model, env, _pick(ExItConfig, d), search, budget, seed)
         metrics["exit"] = m | {"seconds": budget.elapsed()}
     return metrics
+
+
+def starting_model(config: dict, device: str) -> BoardGNN:
+    """The model the first stage trains: ``init``'s weights, or new ones."""
+    env, asked = config["env"], config.get("model", {})
+    if not (path := config.get("init")):
+        return BoardGNN(ModelConfig.for_spec(ENVS[env].obs_spec, **asked)).to(device)
+    model = load_for(env, path, device)
+    if replace(model.config, **asked) != model.config:
+        raise ValueError(f"'model' asks for {asked}, but {path} is {asdict(model.config)}")
+    return model
+
+
+def fingerprint(path: str | Path) -> dict:
+    """What a record says about a weights file."""
+    path = Path(path)
+    return {"file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
 def run_experiment(
@@ -262,9 +286,8 @@ def run_experiment(
     )
     path = config["stages"].get("ppo", {}).get("anchor")
     anchor = load_for(config["env"], path, device) if path else None
-
-    spec = ENVS[config["env"]].obs_spec
-    model = BoardGNN(ModelConfig.for_spec(spec, **config.get("model", {}))).to(device)
+    model = starting_model(config, device)
+    init = fingerprint(config["init"]) if config.get("init") else None
     clock = Budget(seconds)
     metrics = train(config, model, seconds, anchor)
     train_seconds = clock.elapsed()
@@ -302,10 +325,8 @@ def run_experiment(
         "hardware_in_tier": gpu_in_tier(config["tier"], hw["gpu"]),
         "params": n_params(model),
         "model": asdict(model.config),
-        "weights": {
-            "file": weights.name,
-            "sha256": hashlib.sha256(weights.read_bytes()).hexdigest(),
-        },
+        "init": init,
+        "weights": fingerprint(weights),
         "metrics": metrics,
         "eval": {"baseline": baseline} | result,
         "config": config,
