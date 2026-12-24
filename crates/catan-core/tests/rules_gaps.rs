@@ -276,7 +276,7 @@ fn a_knight_before_the_dice_can_win_the_game() {
 /// Rolling an actual seven, rather than setting the phase by hand.
 ///
 /// Every existing fixture reaches `Discard` by assignment or by calling
-/// `next_discarder` directly, so `K_ROLL → begin_seven` was only ever reached
+/// `next_discarder` directly, so a rolled seven was only ever reached
 /// through random playout.
 #[test]
 fn rolling_a_seven_opens_the_discard_phase() {
@@ -315,6 +315,35 @@ fn rolling_a_seven_with_small_hands_goes_straight_to_the_robber() {
     assert_eq!(s.players[2].hand_size(), 7, "seven cards are safe");
 }
 
+/// A referee with its own dice resolves the sum it threw, and the state's
+/// generator, which `==` compares, does not move.
+#[test]
+fn a_roll_given_from_outside_leaves_the_generator_alone() {
+    let (b, s) = at_the_roll(1);
+    let mut after = s;
+    rules::resolve_roll(&mut after, &b, 7);
+    assert_eq!(after.phase, Phase::MoveRobber);
+    after.phase = Phase::Roll;
+    after.turn_flags &= !flags::ROLLED;
+    assert!(after == s, "something besides the phase and the flag moved");
+}
+
+/// A second roll in one turn would pay production twice.
+#[test]
+#[should_panic(expected = "rolled outside the roll phase")]
+fn a_roll_given_from_outside_is_refused_after_the_roll() {
+    let (b, mut s) = at_the_roll(1);
+    rules::resolve_roll(&mut s, &b, 8);
+    rules::resolve_roll(&mut s, &b, 8);
+}
+
+#[test]
+#[should_panic(expected = "two dice cannot show 1")]
+fn a_roll_given_from_outside_has_to_be_a_sum_of_two_dice() {
+    let (b, mut s) = at_the_roll(1);
+    rules::resolve_roll(&mut s, &b, 1);
+}
+
 /// A roll that is not seven pays out and moves to `Main`, through `apply`.
 #[test]
 fn rolling_anything_else_pays_out_and_opens_the_main_phase() {
@@ -330,14 +359,14 @@ fn rolling_anything_else_pays_out_and_opens_the_main_phase() {
 
 /// Three and four seats over the limit at once.
 ///
-/// The existing test covers exactly two, so the cycle was never seen to wrap all
-/// the way round.
+/// The turn owner is seat 1, so an order anchored at the owner would ask seat 0
+/// last instead of first.
 #[test]
-fn every_over_full_hand_discards_once_in_turn_order() {
+fn every_over_full_hand_discards_once_from_the_lowest_seat() {
     for over in [3usize, 4] {
         let b = Board::standard();
         let mut s = GameState::new(1, &b);
-        s.turn = SETUP_TURNS + 1; // owner is seat 1, so the cycle wraps
+        s.turn = SETUP_TURNS + 1; // owner is seat 1, not the first to be asked
         s.current = s.owner();
         assert_eq!(s.current, 1);
 
@@ -347,15 +376,15 @@ fn every_over_full_hand_discards_once_in_turn_order() {
             hand[r] = 9;
             give(&mut s, p, hand);
         }
-        let owed: Vec<usize> = (0..N_PLAYERS)
-            .filter(|&p| rules::robber::owes_discard(&s, p))
+        let owed: Vec<u8> = (0..N_PLAYERS as u8)
+            .filter(|&p| rules::robber::owes_discard(&s, p as usize))
             .collect();
         assert_eq!(owed.len(), over);
 
-        s.turn_flags = flags::ROLLED;
-        rules::begin_seven(&mut s);
+        s.phase = Phase::Roll;
+        rules::resolve_roll(&mut s, &b, 7);
         assert_eq!(s.phase, Phase::Discard);
-        assert_eq!(s.current, 1, "the scan starts at the owner");
+        assert_eq!(s.current, 0, "the scan starts at the lowest seat");
 
         let mut asked = Vec::new();
         while s.phase == Phase::Discard {
@@ -366,17 +395,8 @@ fn every_over_full_hand_discards_once_in_turn_order() {
             rules::apply(&mut s, &b, a);
         }
         assert_eq!(s.phase, Phase::MoveRobber);
-        assert_eq!(
-            asked.len(),
-            over,
-            "each over-full hand is asked exactly once"
-        );
-        // Turn order from the owner, wrapping.
-        let expect: Vec<u8> = (0..N_PLAYERS as u8)
-            .map(|i| (1 + i) % N_PLAYERS as u8)
-            .filter(|p| owed.contains(&(*p as usize)))
-            .collect();
-        assert_eq!(asked, expect);
+        // Once each, in seat order, whoever is on turn.
+        assert_eq!(asked, owed);
         for p in 0..over {
             assert_eq!(s.players[p].hand_size(), 5, "nine cards lose four");
         }
@@ -394,8 +414,8 @@ fn a_maximum_hand_discards_half_of_twenty() {
     give(&mut s, 0, [4, 4, 4, 4, 4]);
     assert_eq!(s.players[0].hand_size(), 20);
 
-    s.turn_flags = flags::ROLLED;
-    rules::begin_seven(&mut s);
+    s.phase = Phase::Roll;
+    rules::resolve_roll(&mut s, &b, 7);
     assert_eq!(s.phase, Phase::Discard);
     assert_eq!(s.discard_owed, 10);
     while s.phase == Phase::Discard {

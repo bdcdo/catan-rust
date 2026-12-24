@@ -16,8 +16,8 @@ use std::time::Duration;
 use catan_core::action::*;
 use catan_core::legal::{LegalActions, flag};
 use catan_core::policy::Policy;
-use catan_core::rules::{self, frontier, production};
-use catan_core::state::{N_PLAYERS, SETUP_TURNS, flags};
+use catan_core::rules::{self, frontier};
+use catan_core::state::{N_PLAYERS, SETUP_TURNS};
 use catan_core::{Action, Board, GameState, Phase, PlayerView};
 use serde_json::{Value, json};
 
@@ -51,10 +51,9 @@ impl<'a> Table<'a> {
     /// Apply a legal action.
     pub fn apply(&mut self, action: Action) {
         if action.kind() == K_ROLL {
-            let a = catan_core::rng::below(&mut self.dice, 6) as u8 + 1;
-            let b = catan_core::rng::below(&mut self.dice, 6) as u8 + 1;
+            let (a, b) = catan_core::rng::roll_2d6_faces(&mut self.dice);
             self.roll = Some((a, b));
-            resolve_roll(&mut self.state, self.board, a + b);
+            rules::resolve_roll(&mut self.state, self.board, a + b);
             return;
         }
         if action.kind() == K_END_TURN {
@@ -82,17 +81,6 @@ pub fn legal(s: &GameState) -> LegalActions {
         la.flags &= !card;
     }
     la
-}
-
-/// What `rules::apply` does for `K_ROLL`, with the sum given from outside.
-fn resolve_roll(s: &mut GameState, board: &Board, sum: u8) {
-    s.turn_flags |= flags::ROLLED;
-    if sum == 7 {
-        rules::begin_seven(s);
-    } else {
-        production::distribute(s, board, sum);
-        s.phase = Phase::Main;
-    }
 }
 
 /// Whether `seat`'s move goes on after `last`.
@@ -389,49 +377,6 @@ mod tests {
             s.players[me].roads |= 1 << edges.next().expect("an edge for each piece");
         }
         assert!(!offered(&s));
-    }
-
-    /// `resolve_roll` repeats a piece of the engine, so hold it to the engine:
-    /// at every roll of real games, what `rules::apply` did must be what
-    /// `resolve_roll` does for one of the eleven sums.
-    #[test]
-    fn a_roll_resolves_as_the_engine_would() {
-        let same = |a: &GameState, b: &GameState| {
-            a.players == b.players
-                && a.bank == b.bank
-                && (a.phase, a.current, a.discard_owed) == (b.phase, b.current, b.discard_owed)
-                && a.turn_flags == b.turn_flags
-        };
-        let mut rolls = 0;
-        for seed in 0..10 {
-            let board = benchmark_board(seed);
-            let mut s = GameState::new(seed, &board);
-            let mut policy = BuiltinKind::Random.build(seed);
-            for _ in 0..3_000 {
-                if s.phase == Phase::GameOver {
-                    break;
-                }
-                let la = rules::generate(&s);
-                let view = PlayerView::to_act(&s);
-                let action = la.select(policy.choose(view, &board, &la, la.count()));
-                if action.kind() == K_ROLL {
-                    let mut engine = s;
-                    rules::apply(&mut engine, &board, action);
-                    let matched = (2..=12).any(|sum| {
-                        let mut ours = s;
-                        resolve_roll(&mut ours, &board, sum);
-                        same(&ours, &engine)
-                    });
-                    assert!(
-                        matched,
-                        "seed {seed}: the engine resolved a roll differently"
-                    );
-                    rolls += 1;
-                }
-                rules::apply(&mut s, &board, action);
-            }
-        }
-        assert!(rolls > 500, "only {rolls} rolls seen");
     }
 
     /// Common random numbers: the k-th roll does not depend on what was stolen

@@ -74,8 +74,8 @@ CATANATRON_CORPUS=/tmp/corpus.jsonl cargo test --release -p catan-bots \
 ```
 
 **What the search rows do and do not say.** The search compared with theirs is a
-reference tree inside the test. It runs on `catan-core` with their chance model,
-their discard order and their road bookkeeping, and it sees the whole state as
+reference tree inside the test. It runs on `catan-core` with their chance model
+and their road bookkeeping, and it sees the whole state as
 theirs does. The bot that ships sees only its seat's view and has its own chance
 model, and it starts the same play as the reference in 8,817 of the 10,000
 positions. So the gate in the README's M4 row holds for the value function and

@@ -6,7 +6,7 @@
 
 use catan_core::action::*;
 use catan_core::cards::*;
-use catan_core::rules::{self, production, victory};
+use catan_core::rules::{self, victory};
 use catan_core::state::flags;
 use catan_core::{Action, Board, GameState, LegalActions, N_PLAYERS, Phase};
 
@@ -91,14 +91,9 @@ fn roll_outcomes(s: &GameState, board: &Board) -> Vec<(f64, GameState)> {
     (2u8..=12)
         .map(|roll| {
             let mut next = *s;
-            next.turn_flags |= flags::ROLLED;
-            if roll == 7 {
-                rules::begin_seven(&mut next);
-                resolve_discards(&mut next, board);
-            } else {
-                production::distribute(&mut next, board, roll);
-                next.phase = Phase::Main;
-            }
+            rules::resolve_roll(&mut next, board, roll);
+            // Only a seven leaves anything to discard.
+            resolve_discards(&mut next, board);
             (f64::from(dice_ways(roll)) / 36.0, next)
         })
         .collect()

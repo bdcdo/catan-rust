@@ -66,8 +66,8 @@ the dice.
 ### Four different players
 
 `compare --player A --player B --player C --player D` plays every board in all 24
-seating orders on the same dice and development cards, so each player meets each
-seat, and each order of the others, equally often. It reports each player's win
+seating orders on the same dice and development-card seed, so each player meets
+each seat, and each order of the others, equally often. It reports each player's win
 rate, its difference from A's with a paired interval, places, and a Plackett-Luce
 rating with A at 0. A failed seat loses the game and is placed last.
 
@@ -207,9 +207,7 @@ agent so that the arena can stop it.
 
 The arena referees the `standard` preset with `player_trading: none`,
 `robber_victims: with_cards`, `road_building: forced` and `turn_limit`, to
-built-in and external seats alike. One
-difference has no option to declare it: after a seven, seats discard starting
-from the player on turn, not from the lowest seat.
+built-in and external seats alike.
 
 As agent it plays `standard` and `catanatron`, picking only from the moves the
 referee lists, and declines every trade offer. Not supported: `world` views,
