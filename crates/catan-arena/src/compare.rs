@@ -80,9 +80,11 @@ pub fn run_with<P: Policy>(
     seats: impl Fn(usize, u64) -> Result<Player<P>, String> + Sync,
     mut each: impl FnMut(&[BoardResult]) -> Result<(), String>,
 ) -> Result<Vec<BoardResult>, String> {
-    let Settings { seed, game, .. } = config.settings;
+    let Settings {
+        seed, ports, game, ..
+    } = config.settings;
     let play = |index: u64| -> Result<BoardResult, String> {
-        let board = benchmark_board(derive(seed, Stream::Board, index));
+        let board = benchmark_board(derive(seed, Stream::Board, index)).with_port_layout(ports);
         let game_seed = derive(seed, Stream::Game, index);
         let mut games = Vec::with_capacity(N_ORDERS);
         for (i, order) in orders().iter().enumerate() {
@@ -233,6 +235,7 @@ pub fn game_lines(config: &Config, board: &BoardResult) -> Vec<Value> {
             let mut line = game.to_json();
             line["board"] = json!(board.index);
             line["run_seed"] = json!(config.settings.seed);
+            line["ports"] = json!(config.settings.ports.name());
             line["seats"] = json!(order);
             line
         })
@@ -248,6 +251,7 @@ fn builtin(players: [crate::policy::BuiltinKind; N_PLAYERS], boards: u64) -> Sum
             seed: 11,
             boards,
             threads: 2,
+            ports: catan_core::PortLayout::Classic,
             game: crate::game::GameOptions::default(),
         },
     };

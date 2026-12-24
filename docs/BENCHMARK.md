@@ -21,12 +21,12 @@ Because there is no trading between players, no result here is comparable with a
 statistic from human games.
 
 The board is `Board::shuffled(seed)` (resources and harbor kinds permuted,
-number tokens in the canonical spiral order) with the nine harbors moved to the
-classic frame's positions. `catan-core` currently spaces them differently; see
-[ROADMAP.md](ROADMAP.md#known-gaps). `Board::standard` is not used: its desert
-is always in the centre. `catan-core` also has `Board::random_spiral` and
-`Board::random_tokens`; version 1 uses neither, and adopting them would be
-protocol version 2.
+number tokens in the canonical spiral order) with the nine harbors in the classic
+positions. `--ports shifted` plays the other harbor layout of `catan-core`; a run
+with it is outside this protocol, and its report says so. `Board::standard` is
+not used: its desert is always in the centre. `catan-core` also has
+`Board::random_spiral` and `Board::random_tokens`; version 1 uses neither, and
+adopting them would be protocol version 2.
 
 ## The information set
 

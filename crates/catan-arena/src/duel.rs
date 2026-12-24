@@ -75,8 +75,10 @@ fn play_board<P: Policy>(
     seats: &(impl Fn(bool, u64) -> Result<Player<P>, String> + Sync),
     index: u64,
 ) -> Result<BoardResult, String> {
-    let Settings { seed, game, .. } = config.settings;
-    let board = benchmark_board(derive(seed, Stream::Board, index));
+    let Settings {
+        seed, ports, game, ..
+    } = config.settings;
+    let board = benchmark_board(derive(seed, Stream::Board, index)).with_port_layout(ports);
     let game_seed = derive(seed, Stream::Game, index);
     let mut games = Vec::with_capacity(N_PLAYERS);
     for rotation in 0..N_PLAYERS {
@@ -282,6 +284,7 @@ pub fn game_lines(config: &Config, board: &BoardResult) -> Vec<Value> {
             let mut line = game.to_json();
             line["board"] = json!(board.index);
             line["run_seed"] = json!(config.settings.seed);
+            line["ports"] = json!(config.settings.ports.name());
             line["candidate_seat"] = json!(seat);
             line["dropped_board"] = json!(board.dropped());
             line
@@ -294,6 +297,7 @@ mod tests {
     use super::*;
     use crate::game::{GameOptions, SeatFailure};
     use crate::policy::BuiltinKind;
+    use catan_core::PortLayout;
 
     fn config(candidate: BuiltinKind, boards: u64, threads: usize) -> Config {
         Config {
@@ -303,6 +307,7 @@ mod tests {
                 seed: 11,
                 boards,
                 threads,
+                ports: PortLayout::Classic,
                 game: GameOptions::default(),
             },
         }

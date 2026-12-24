@@ -97,10 +97,6 @@ record of negative results).
 
 Found while building the arena; each belongs in `catan-core`.
 
-- **Harbor positions.** `catan-core` spaces harbors 3-3-4 from coastline edge 0,
-  which matches the classic board under none of its twelve symmetries (six of
-  nine harbors coincide at best). The arena moves them (`board.rs`), so a policy
-  trained on core boards meets a slightly different coast. Fix in core.
 - **Dice.** The roll's two faces are not exposed, and dice share a generator with
   steals and development cards. The arena rolls its own stream and repeats the
   three lines of `apply` that resolve a roll, held to the engine by a test.

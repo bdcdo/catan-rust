@@ -198,8 +198,9 @@ own, on a freshly shuffled board with the lineup dealt to new seats. For
 training, `board="random_tokens"` also shuffles the number tokens.
 
 The nine harbors sit where the classic board has them. `ports="shifted"` (in
-`VecEnv` and `simulate_batch`; `--ports shifted` in `catan-cli`) moves that ring
-three coastal edges forward, on any `board`.
+`VecEnv` and `simulate_batch`; `--ports shifted` in `catan-cli` and in
+`catan-arena`'s `duel`, `sprt` and `compare`) moves that ring three coastal edges
+forward, on any board.
 
 `crates/catan-py/bench.py`, on a shared 4-vCPU AMD EPYC VM:
 

@@ -9,6 +9,7 @@ use catan_arena::osp::{self, AgentSession};
 use catan_arena::policy::{AgentSpec, BuiltinKind};
 use catan_arena::runner::Settings;
 use catan_arena::sprt::{Sprt, Verdict, win_probability};
+use catan_core::PortLayout;
 
 const USAGE: &str = "usage: catan-arena <command> [options]
 
@@ -22,6 +23,8 @@ duel and sprt:
   --candidate AGENT   random | weighted | osp:<command>   (required)
   --baseline AGENT    fills the other three seats         (default random)
   --seed N            run seed                            (default 1)
+  --ports LAYOUT      classic | shifted harbors           (default classic;
+                      the benchmark protocol uses classic)
   --boards N          boards, four games each  (duel: 250; sprt: at most 20000)
   --threads N         default: all cores, or 1 with an osp: agent
   --turn-limit N      player turns before a draw          (default 1000)
@@ -29,7 +32,8 @@ duel and sprt:
   --out FILE          one JSON line per game
 compare:
   --player AGENT      given four times; the first is the reference
-  --seed, --boards (default 50), --threads, --turn-limit, --decide-ms, --out
+  --seed, --ports, --boards (default 50), --threads, --turn-limit,
+  --decide-ms, --out
 sprt:
   --elo0 X --elo1 X   hypotheses                          (default 0 and 30)
   --alpha X --beta X  error rates                         (default 0.05)
@@ -104,8 +108,9 @@ impl Flags {
 }
 
 /// The options of every kind of run.
-const RUN_FLAGS: [&str; 6] = [
+const RUN_FLAGS: [&str; 7] = [
     "--seed",
+    "--ports",
     "--boards",
     "--threads",
     "--turn-limit",
@@ -179,6 +184,9 @@ fn settings(flags: &Flags, agents: &[&AgentSpec], boards: u64) -> Result<Setting
         seed: flags.number("--seed", 1)?,
         boards: flags.number("--boards", boards)?,
         threads: flags.number("--threads", cores)?,
+        ports: flags
+            .get("--ports")
+            .map_or(Ok(PortLayout::Classic), str::parse)?,
         game: GameOptions {
             turn_limit: flags.number("--turn-limit", GameOptions::default().turn_limit)?,
             decide: Duration::from_millis(flags.number("--decide-ms", 10_000)?),
@@ -249,6 +257,7 @@ fn cmd_compare(args: &[String]) -> Result<ExitCode, String> {
         "seed {}, {} boards x 24 seatings = {} games, {} cut at the turn limit",
         config.settings.seed, s.boards, s.games, s.truncated
     );
+    warn_ports(config.settings.ports);
     warn_open_hand(boards.iter().flat_map(|b| &b.games));
     println!("intervals are 95%, resampling boards; differences are against player A");
     for ((name, player), label) in config.players.iter().zip(&s.players).zip("ABCD".chars()) {
@@ -281,6 +290,15 @@ fn cmd_compare(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn warn_ports(ports: PortLayout) {
+    if ports != PortLayout::Classic {
+        println!(
+            "PORTS {}: these are not the benchmark protocol's boards",
+            ports.name()
+        );
+    }
+}
+
 fn warn_open_hand<'a>(mut games: impl Iterator<Item = &'a GameRecord>) {
     if games.any(|g| g.open_hand.contains(&true)) {
         println!("OPEN HAND: an agent was shown every hand; no track takes this result");
@@ -299,6 +317,7 @@ fn report(config: &Config, run: &Run, sprt: Option<Sprt>) -> Result<(), String> 
         "dropped boards {}, candidate forfeits {}, games cut at the turn limit {}",
         s.dropped_boards, s.forfeits, s.truncated
     );
+    warn_ports(config.settings.ports);
     warn_open_hand(run.boards.iter().flat_map(|b| &b.games));
     println!("win rate      {}   (even is 25.0%)", percent(s.win_rate));
     println!(
