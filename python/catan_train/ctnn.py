@@ -97,7 +97,9 @@ def load_ctnn(path: str | Path) -> BoardGNN:
     if not np.isfinite(values).all():
         raise CtnnError("non-finite weight")
 
-    model = BoardGNN(config)
+    # Loading weights must not move the caller's random stream.
+    with torch.random.fork_rng(devices=[]):
+        model = BoardGNN(config)
     pos = 0
     with torch.no_grad():
         for t in _tensors(model):

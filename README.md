@@ -152,8 +152,10 @@ games/s, the representation is wrong and no additional feature fixes it.
 crates/catan-core   the engine: tables, state, rules, generation, playout
 crates/catan-cli    driver binary: playout, dump, size  (perf and flamegraph need a real binary)
 crates/catan-obs    what one seat can know: view, card counting, determinization, GNN features
+crates/catan-bots   evaluator, search and the baseline ladder (docs/M4-bots.md)
 crates/catan-nn     pure-Rust inference for `.ctnn` checkpoints (FORMAT.md is the contract)
 crates/catan-py     the Python extension: batched VecEnv and parallel playouts
+crates/catan-arena  4-player evaluation: paired boards, SPRT, ratings, Open Seat Protocol
 docs/               design decisions that outlive the code that implements them
 ```
 
@@ -162,6 +164,9 @@ holds every seat's cards. `rules::apply_observed` produces the event log,
 `BeliefTracker` counts cards from it, `ObserverView` is what a seat can see,
 `determinize` samples a full state for search and `encode` fills the tensors.
 The engine's `Policy` trait still receives the `GameState` (issue #20).
+
+How strength is measured is [docs/BENCHMARK.md](docs/BENCHMARK.md); what comes
+next is [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Python
 
@@ -181,6 +186,9 @@ while training:
     obs, reward, done, info = env.step(actions)         # same arrays, refilled
 
 catan_py.simulate_batch(["a.ctnn", "b.ctnn", "heuristic", "random"], 10_000, seed=1)
+
+# IS-MCTS for the seat to act in each game: visit counts over the 296 actions.
+visits = env.search(simulations=600, evaluator="heuristic")   # or "net.ctnn", or a callable
 ```
 
 The boundary is crossed once per batch of decisions, with the GIL released
@@ -196,11 +204,12 @@ training, `board="random_tokens"` also shuffles the number tokens.
 | 10 000 heuristic games, 1 / 4 threads | 0.55–0.8 s / 0.19–0.21 s |
 | `VecEnv` agent decisions/s, random opponents | 270k–420k |
 | `VecEnv` agent decisions/s, heuristic opponents | 230k–260k |
-| `VecEnv` agent decisions/s, MLP 256x2 opponents | 18k–19k |
-| `VecEnv` agent decisions/s, GNN 64x6 opponents | 850–970 |
+| `VecEnv` agent decisions/s, MLP 256x2 opponents | 28k–51k |
+| `VecEnv` agent decisions/s, GNN 64x6 opponents | 4.7k–6k |
 
 Checkpoint opponents are bounded by the CPU forward pass, so a league of GNNs is
-some 300x slower than a league of rules. 8 cores were not available to measure.
+some 50x slower than a league of rules. 8 cores were not available to measure.
+The two checkpoint rows are newer than the others: see [PERF.md](PERF.md).
 
 ## Running
 
@@ -227,3 +236,20 @@ Benchmark numbers are only comparable within a single runner class. Do not set
 `target-cpu=native` in `.cargo/config.toml`: it silently invalidates every
 baseline comparison, and on Zen 1/2 it selects a `pdep` path that is microcoded
 and 6-100x slower than the portable fallback.
+
+## License
+
+MIT ([LICENSE](LICENSE)), with one exception. These files are ported from
+[Catanatron](https://github.com/bcollazo/catanatron) and stay under its licence,
+GPL-3.0-or-later ([text](LICENSES/GPL-3.0-or-later.txt)); each says so in an SPDX
+header:
+
+- `crates/catan-bots/src/eval/features.rs`
+- `crates/catan-bots/src/eval/value.rs`
+- `crates/catan-bots/tests/catanatron.rs`
+- `crates/catan-bots/tests/catanatron/dump.py`
+
+`catan-bots` compiles in the two under `src/`, so redistributing anything that
+links that crate has to follow the GPL. `catan-py` links it, for
+`VecEnv.search`: a built extension that is passed on to others is under
+GPL-3.0-or-later. No other crate here depends on it.

@@ -4,7 +4,7 @@ A graph network over the board, trained in three stages, with a ledger of
 experiments under fixed budgets (issue #33).
 
 ```
-catan_train/    topology, actions, features, model, .ctnn export,
+catan_train/    topology, actions, features, model, .ctnn export, MLX evaluator,
                 imitation -> ppo -> exiter, environment interface
 experiments/    tiers, SPRT, seat-rotated evaluation, run, Modal runner, records/
 tests/          pytest
@@ -14,6 +14,7 @@ docs/ctnn.md    the .ctnn weight files read by catan-nn (#31)
 ```sh
 cd python
 pip install -e '.[dev]'
+pip install ../crates/catan-py   # needs Rust; without it the engine tests skip
 pytest
 python -m experiments.run experiments/configs/t1_smoke.json
 ```
@@ -28,14 +29,47 @@ engine's.
   `MockCatanEnv`, a reduced game (no development cards, discards, longest road
   or largest army; 5 VP) for tests without a Rust build. Its records are
   `smoke`.
-- **Expert Iteration runs on the mock only.** `catan-py` has no `clone_game`
-  that resamples the hidden state, so `exit` waits for native search.
-- **Modal** runs the mock only: its image does not build `catan-py` yet.
+- **Expert Iteration** runs on both. On the engine it searches inside Rust
+  (`VecEnv.search`, see below); on the mock, with `exiter.RootSearch`, a one-ply
+  PUCT over copies of the game.
+- **Modal** builds `catan-py` into its image from the local checkout, so both
+  environments run there.
 - **Features.** The model defaults to the widths of `catan_obs::encode` (#30,
   schema 1: 19/25/6/190). The mock has its own smaller layout, schema 0, and
   weights trained on it cannot be mistaken for real ones.
-- **Search.** `exiter.RootSearch` is one-ply PUCT, not SO-ISMCTS.
 - **Arena.** `experiments/evaluate.py` is a stopgap for `catan-arena` (#32).
+
+## Search on the engine
+
+`VecEnv.search` runs the IS-MCTS of `catan-bots` for the seat to act: it sees
+what that seat sees, with the environment's card counting, and guesses the rest
+anew in every simulation. No copy of the game reaches Python, so none can carry
+the opponents' cards. `exiter.NativeSearch` wraps it.
+
+The `exit` stage takes `"evaluator"`, which says who runs the network:
+
+| `evaluator` | the network runs | positions per call |
+|---|---|---|
+| `"torch"` | on the training device | up to `num_envs` |
+| `"mlx"` | on an Apple GPU | up to `num_envs` |
+| `"cpu"` | in Rust, one game per core | 1 |
+
+The default is `"cpu"` when the model trains on the CPU and `"torch"` otherwise.
+
+A batch holds one question from each game being searched, so `num_envs` is what
+sets its size. A single game asks one position at a time.
+
+The imitation stage takes `"teacher": "search"`, which records games of the
+search with the engine's hand-written evaluator in every seat
+(`teacher_simulations`, 200 by default) instead of `BuildFirstPolicy`.
+
+## Evaluating on a Mac's GPU
+
+`catan_train.mlx_eval.MlxEvaluator("weights.ctnn")` runs the same network on an
+Apple silicon GPU with MLX (`pip install -e '.[mlx]'`). It takes a batch of
+`VecEnv`'s `obs["flat"]` and returns what `catan_py.Network.forward` does, so
+either can evaluate a search's leaves. It pays from a few positions per call;
+alone, a position is faster on the CPU (figures in `PERF.md`).
 
 ## The model
 
