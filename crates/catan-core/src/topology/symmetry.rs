@@ -10,12 +10,13 @@
 //! Every table reads "where does this go": `VERTEX_PERM[sym][v]` is the
 //! intersection that `v` lands on.
 //!
-//! **The port frame is less symmetric than the board.** The nine port positions
-//! of [`PORT_EDGES`](super::PORT_EDGES) only repeat every 120°, so nine of the
-//! twelve symmetries move ports to coastal edges the printed frame never uses.
+//! **The port frame is less symmetric than the board.** The nine positions of a
+//! [`PortLayout`](super::PortLayout) only repeat every 120°. Six symmetries keep
+//! the classic ring, three of them mirrors; only the three rotations keep the
+//! shifted one. The others move ports to coastal edges the layout never uses.
 //! [`permute_board`] carries the positions along, which keeps the permuted game
-//! exactly equivalent, but the result is not a board that
-//! [`Board::new`] could have built.
+//! exactly equivalent, but the result is not a board that the [`Board`]
+//! constructors could have built.
 
 use super::coords::hex_center;
 use super::derive::{edge_id, vertex_id};

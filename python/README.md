@@ -28,6 +28,9 @@ engine's.
   `MockCatanEnv`, a reduced game (no development cards, discards, longest road
   or largest army; 5 VP) for tests without a Rust build. Its records are
   `smoke`.
+- **Ports.** A config's `"ports"` key is `"classic"` (the default) or
+  `"shifted"`, the engine's two harbor layouts, for training and evaluation on
+  both environments.
 - **Expert Iteration runs on the mock only.** `catan-py` has no `clone_game`
   that resamples the hidden state, so `exit` waits for native search.
 - **Modal** runs the mock only: its image does not build `catan-py` yet.

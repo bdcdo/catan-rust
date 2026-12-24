@@ -61,7 +61,8 @@ per generated position where 5 would do.
 ## Where it landed
 
 M0 through M2 are done. One core, Intel Xeon at 2.80 GHz, 20 000 games at
-seed 1 (`catan-cli playout --games 20000 --seed 1`):
+seed 1 (`catan-cli playout --games 20000 --seed 1 --ports shifted`, the port
+layout in force when these were measured):
 
 | | measured | gate | Catanatron |
 |---|---:|---:|---:|
@@ -187,6 +188,10 @@ The boundary is crossed once per batch of decisions, with the GIL released
 inside. `catan_py.pyi` documents every array. Games finish and restart on their
 own, on a freshly shuffled board with the lineup dealt to new seats. For
 training, `board="random_tokens"` also shuffles the number tokens.
+
+The nine harbors sit where the classic board has them. `ports="shifted"` (in
+`VecEnv` and `simulate_batch`; `--ports shifted` in `catan-cli`) moves that ring
+three coastal edges back, on any `board`.
 
 `crates/catan-py/bench.py`, on a shared 4-vCPU AMD EPYC VM:
 

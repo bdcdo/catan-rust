@@ -20,7 +20,7 @@ class CatanEnv:
 
     obs_spec = F.CATAN_OBS
 
-    def __init__(self, num_envs: int = 1, seed: int = 0):
+    def __init__(self, num_envs: int = 1, seed: int = 0, ports: str = "classic"):
         import catan_py
 
         built = F.ObsSpec(
@@ -34,7 +34,12 @@ class CatanEnv:
             raise RuntimeError(f"catan_py encodes {built}, this package expects {self.obs_spec}")
         self.num_envs = num_envs
         self._env = catan_py.VecEnv(
-            num_envs, seed=seed, seats=["agent"] * 4, shuffle_seats=False, auto_reset=False
+            num_envs,
+            seed=seed,
+            seats=["agent"] * 4,
+            shuffle_seats=False,
+            auto_reset=False,
+            ports=ports,
         )
         self.reset([seed + i for i in range(num_envs)])
 

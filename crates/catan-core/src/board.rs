@@ -1,6 +1,9 @@
 //! Per-board configuration: which resource and number token sits on each hex,
 //! and where each port sits and what kind it is.
 //!
+//! Every constructor puts the ports at the classic positions;
+//! [`Board::with_port_layout`] moves them.
+//!
 //! This is deliberately *not* part of `GameState`. It never changes during a
 //! game, and folding it in would blow the 320-byte `Copy` budget for no gain.
 //! Every rules function therefore takes `(&GameState, &Board, ...)`.
@@ -67,9 +70,9 @@ pub struct Board {
     pub roll_len: [u8; 13],
     /// Port kind per port, in coastline order.
     pub port_kind: [u8; N_PORTS],
-    /// The edge each port sits on, in the same order. [`PORT_EDGES`] on every
-    /// board dealt here; only
-    /// [`permute_board`](crate::topology::symmetry::permute_board) moves them.
+    /// The edge each port sits on, in the same order: one [`PortLayout`]'s
+    /// [`edges`](PortLayout::edges) on every board dealt here, and anywhere on
+    /// the coast after [`permute_board`](crate::topology::symmetry::permute_board).
     pub port_edges: [u8; N_PORTS],
     /// `port_masks[k]` is the set of intersections granting port kind `k`.
     ///
@@ -113,15 +116,6 @@ impl Board {
             *slot += 1;
         }
 
-        // No two ports may share an intersection — that is what makes the masks
-        // disjoint, and it is already a compile-time assertion over
-        // `PORT_INTERSECTIONS` in `topology`. Here we only fold them by kind.
-        let mut port_masks = [0u64; N_PORT_KINDS];
-        for (p, &kind) in port_kind.iter().enumerate() {
-            assert!((kind as usize) < N_PORT_KINDS, "invalid port kind {kind}");
-            port_masks[kind as usize] |= PORT_INTERSECTIONS[p];
-        }
-
         Board {
             hex_resource,
             hex_number,
@@ -129,9 +123,24 @@ impl Board {
             roll_hexes,
             roll_len,
             port_kind,
-            port_edges: PORT_EDGES,
-            port_masks,
+            port_edges: [NONE; N_PORTS],
+            port_masks: [0; N_PORT_KINDS],
         }
+        .with_port_layout(PortLayout::default())
+    }
+
+    /// The same hexes, numbers and port kinds with the ports at `layout`'s
+    /// positions.
+    pub fn with_port_layout(mut self, layout: PortLayout) -> Board {
+        // No two ports of a layout share an intersection — that is what makes
+        // the masks disjoint, and it is a compile-time assertion in `topology`.
+        self.port_edges = layout.edges();
+        self.port_masks = [0; N_PORT_KINDS];
+        for (&edge, &kind) in self.port_edges.iter().zip(&self.port_kind) {
+            assert!((kind as usize) < N_PORT_KINDS, "invalid port kind {kind}");
+            self.port_masks[kind as usize] |= EDGE_END_MASK[edge as usize];
+        }
+        self
     }
 
     /// A fixed board: resources laid along the spiral with the desert at the
@@ -344,35 +353,77 @@ mod tests {
 
     #[test]
     fn ports_are_well_formed() {
-        let b = Board::standard();
-        // Four generic, one 2:1 of each resource.
-        let mut kinds = [0u32; N_PORT_KINDS];
-        for &k in b.port_kind.iter() {
-            kinds[k as usize] += 1;
-        }
-        assert_eq!(kinds, [1, 1, 1, 1, 1, 4], "5 specific ports and 4 generic");
+        for layout in PortLayout::ALL {
+            let b = Board::standard().with_port_layout(layout);
+            // Four generic, one 2:1 of each resource.
+            let mut kinds = [0u32; N_PORT_KINDS];
+            for &k in b.port_kind.iter() {
+                kinds[k as usize] += 1;
+            }
+            assert_eq!(kinds, [1, 1, 1, 1, 1, 4], "5 specific ports and 4 generic");
 
-        // 18 distinct intersections carry a port, and port_masks partitions
-        // them: the union has 18 bits and so does the sum of the parts, which
-        // can only both hold if no intersection appears in two masks.
-        let union = b.port_masks.iter().fold(0u64, |a, &m| a | m);
-        assert_eq!(union.count_ones(), 18);
-        let sum: u32 = b.port_masks.iter().map(|m| m.count_ones()).sum();
-        assert_eq!(sum, 18, "port_masks must be disjoint");
+            // 18 distinct intersections carry a port, and port_masks partitions
+            // them: the union has 18 bits and so does the sum of the parts,
+            // which can only both hold if no intersection appears in two masks.
+            let union = b.port_masks.iter().fold(0u64, |a, &m| a | m);
+            assert_eq!(union.count_ones(), 18);
+            let sum: u32 = b.port_masks.iter().map(|m| m.count_ones()).sum();
+            assert_eq!(sum, 18, "port_masks must be disjoint");
 
-        // Each mask must match the ports of that kind, edge by edge.
-        for (p, &kind) in b.port_kind.iter().enumerate() {
-            assert_eq!(
-                b.port_masks[kind as usize] & PORT_INTERSECTIONS[p],
-                PORT_INTERSECTIONS[p],
-                "port {p} is missing from the mask for kind {kind}"
-            );
+            // Each mask must match the ports of that kind, edge by edge.
+            for (p, (&e, &kind)) in b.port_edges.iter().zip(&b.port_kind).enumerate() {
+                let ends = EDGE_END_MASK[e as usize];
+                assert_eq!(
+                    b.port_masks[kind as usize] & ends,
+                    ends,
+                    "port {p} is missing from the mask for kind {kind}"
+                );
+                // Every port sits on the coast.
+                assert!(BOUNDARY_EDGES & (1u128 << e) != 0);
+            }
         }
+    }
 
-        // Every port sits on the coast.
-        for &e in PORT_EDGES.iter() {
-            assert!(BOUNDARY_EDGES & (1u128 << e) != 0);
+    /// The corner pairs of the classic board's nine harbors, transcribed from
+    /// `Bridges/osp/classic-board.json` in OfficialLahusa/Lanzenbrecher (the
+    /// Open Seat Protocol's reference board) into this crate's intersection ids.
+    /// Written as corners so it does not lean on [`COASTLINE`] positions.
+    const CLASSIC_HARBORS: [(u8, u8); N_PORTS] = [
+        (0, 3),
+        (1, 5),
+        (10, 15),
+        (11, 16),
+        (26, 32),
+        (33, 38),
+        (42, 46),
+        (47, 51),
+        (49, 52),
+    ];
+
+    #[test]
+    fn every_constructor_deals_the_classic_harbor_positions() {
+        for b in [
+            Board::standard(),
+            Board::shuffled(3),
+            Board::random_spiral(3),
+            Board::random_tokens(3),
+        ] {
+            let mut corners = b.port_edges.map(|e| EDGE_ENDS[e as usize]);
+            corners.sort_unstable();
+            assert_eq!(corners, CLASSIC_HARBORS);
         }
+    }
+
+    #[test]
+    fn a_port_layout_moves_only_the_ports() {
+        let classic = Board::shuffled(5);
+        let shifted = classic.clone().with_port_layout(PortLayout::Shifted);
+        assert_eq!(shifted.hex_resource, classic.hex_resource);
+        assert_eq!(shifted.hex_number, classic.hex_number);
+        assert_eq!(shifted.port_kind, classic.port_kind);
+        assert_eq!(shifted.port_edges, PortLayout::Shifted.edges());
+        assert_ne!(shifted.port_masks, classic.port_masks);
+        assert_eq!(shifted.with_port_layout(PortLayout::Classic), classic);
     }
 
     #[test]

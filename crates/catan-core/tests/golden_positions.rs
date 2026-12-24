@@ -198,7 +198,7 @@ fn g6_settling_on_a_port_sets_the_bit_and_changes_the_rate() {
 
     // Find the 2:1 wood port and one of its corners.
     let idx = b.port_kind.iter().position(|&k| k == WOOD).unwrap();
-    let v = PORT_INTERSECTIONS[idx].trailing_zeros() as u8;
+    let v = EDGE_ENDS[b.port_edges[idx] as usize].0;
 
     let mut s = GameState::new(1, &b);
     settle(&mut s, &b, 0, v);
@@ -232,7 +232,7 @@ fn every_rate_the_player_holds_is_legal_at_once() {
     // actions: one sheds two cards, the other four.
     let b = Board::standard();
     let idx = b.port_kind.iter().position(|&k| k == WOOD).unwrap();
-    let v = PORT_INTERSECTIONS[idx].trailing_zeros() as u8;
+    let v = EDGE_ENDS[b.port_edges[idx] as usize].0;
 
     let mut s = GameState::new(1, &b);
     settle(&mut s, &b, 0, v);
@@ -269,7 +269,7 @@ fn the_worse_rate_is_not_dominated() {
     // the position proves nothing.
     let b = Board::standard();
     let idx = b.port_kind.iter().position(|&k| k == WOOD).unwrap();
-    let v = PORT_INTERSECTIONS[idx].trailing_zeros() as u8;
+    let v = EDGE_ENDS[b.port_edges[idx] as usize].0;
 
     let mut base = GameState::new(1, &b);
     settle(&mut base, &b, 0, v);
@@ -310,7 +310,7 @@ fn the_worse_rate_is_not_dominated() {
 fn a_generic_port_gives_three_to_one_on_everything() {
     let b = Board::standard();
     let idx = b.port_kind.iter().position(|&k| k == GENERIC_PORT).unwrap();
-    let v = PORT_INTERSECTIONS[idx].trailing_zeros() as u8;
+    let v = EDGE_ENDS[b.port_edges[idx] as usize].0;
 
     let mut s = GameState::new(1, &b);
     settle(&mut s, &b, 0, v);

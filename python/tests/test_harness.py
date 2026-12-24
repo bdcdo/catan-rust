@@ -3,6 +3,8 @@ import json
 import numpy as np
 import pytest
 
+from catan_train import features as F
+from catan_train import topology as topo
 from catan_train.env import MockCatanEnv
 from catan_train.policy import BuildFirstPolicy, RandomPolicy
 from experiments import run
@@ -122,3 +124,50 @@ def test_experiment_writes_an_append_only_record(tmp_path):
     again = run.run_experiment(config, tmp_path / "runs", device="cpu")
     assert again["eval"]["games"] == 8
     assert again["weights"]["file"] != record["weights"]["file"]  # baseline left intact
+
+
+# The classic board's nine harbors, as corner pairs; the engine pins the same.
+CLASSIC_HARBORS = [
+    (0, 3),
+    (1, 5),
+    (10, 15),
+    (11, 16),
+    (26, 32),
+    (33, 38),
+    (42, 46),
+    (47, 51),
+    (49, 52),
+]
+
+
+def test_the_mock_deals_the_chosen_ports():
+    assert sorted(topo.EDGE_ENDS[e] for e in topo.PORT_EDGES["classic"]) == CLASSIC_HARBORS
+    for ports, env in (("classic", MockCatanEnv()), ("shifted", MockCatanEnv(ports="shifted"))):
+        edges = topo.PORT_EDGES[ports]
+        obs, _ = env.observe()
+        assert np.flatnonzero(obs.edge[0, :, F.EDGE["port"]]).tolist() == sorted(edges)
+        assert set(env.games[0].port) == {v for e in edges for v in topo.EDGE_ENDS[e]}
+
+
+def test_unknown_ports_fail_before_training():
+    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | {"ports": "modern"}
+    with pytest.raises(ValueError, match="ports"):
+        run.validate_config(config)
+
+
+def test_the_config_picks_the_ports_of_every_env(tmp_path, monkeypatch):
+    dealt = []
+
+    class Spy(MockCatanEnv):
+        def __init__(self, num_envs, ports="classic"):
+            dealt.append(ports)
+            super().__init__(num_envs, ports=ports, max_turns=20)
+
+    monkeypatch.setitem(run.ENVS, "mock", Spy)
+    config = json.loads((run.ROOT / "configs/t1_smoke.json").read_text()) | {
+        "ports": "shifted",
+        "stages": {"ppo": {"share": 1.0, "num_envs": 2, "iterations": 1}},
+        "eval": {"num_envs": 2, "max_blocks": 1},
+    }
+    run.run_experiment(config, tmp_path, device="cpu")
+    assert dealt == ["shifted", "shifted"]

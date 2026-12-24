@@ -9,6 +9,7 @@ hardware, commit, per-stage metrics and the match against the baseline.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ from pathlib import Path
 import torch
 
 from catan_train import data as D
+from catan_train import topology
 from catan_train.budget import Budget
 from catan_train.catan_env import CatanEnv
 from catan_train.ctnn import export_ctnn, load_ctnn
@@ -70,6 +72,8 @@ def validate_config(config: dict) -> None:
     budget_seconds(config["tier"], config.get("budget_seconds"))
     if config["env"] not in ENVS:
         raise ValueError(f"unknown env {config['env']!r}, have {sorted(ENVS)}")
+    if config.get("ports", "classic") not in topology.PORT_EDGES:
+        raise ValueError(f"unknown ports {config['ports']!r}, have {sorted(topology.PORT_EDGES)}")
     for stage, d in config["stages"].items():
         if stage not in STAGES:
             raise ValueError(f"unknown stage {stage!r}, have {sorted(STAGES)}")
@@ -139,6 +143,7 @@ def train(
 ) -> dict:
     """Run the configured stages in order, each with its share of the budget."""
     env_cls, seed, stages = ENVS[config["env"]], config["seed"], config["stages"]
+    make_env = functools.partial(env_cls, ports=config.get("ports", "classic"))
     metrics = {}
     clock = Budget(total_seconds)
 
@@ -153,7 +158,7 @@ def train(
         if d.get("data"):
             dataset = D.Dataset.cat([D.load(p) for p in d["data"]])
         else:
-            env = env_cls(d.get("num_envs", 16))
+            env = make_env(d.get("num_envs", 16))
             games = d.get("teacher_games", 64)
             dataset = D.generate(env, BuildFirstPolicy(), games, seed, budget)
             if dataset is None:
@@ -166,13 +171,13 @@ def train(
 
     if d := stages.get("ppo"):
         budget = stage_budget(d)
-        env = env_cls(d.get("num_envs", 16))
+        env = make_env(d.get("num_envs", 16))
         m = train_ppo(model, env, _pick(PPOConfig, d), anchor, budget, seed)
         metrics["ppo"] = m | {"seconds": budget.elapsed()}
 
     if d := stages.get("exit"):
         budget = stage_budget(d)
-        env = env_cls(d.get("num_envs", 16))
+        env = make_env(d.get("num_envs", 16))
         search = RootSearch(model, d.get("simulations", 32))
         m = train_exit(model, env, _pick(ExItConfig, d), search, budget, seed)
         metrics["exit"] = m | {"seconds": budget.elapsed()}
@@ -217,7 +222,7 @@ def run_experiment(
     export_ctnn(model, weights)
 
     e = dict(config.get("eval", {}))
-    env = ENVS[config["env"]](e.pop("num_envs", 16))
+    env = ENVS[config["env"]](e.pop("num_envs", 16), ports=config.get("ports", "classic"))
     max_blocks = e.pop("max_blocks", 256)
     result = evaluate(
         env, NetworkPolicy(model.eval()), opponent, SPRT(**e), max_blocks, config["seed"] + 1

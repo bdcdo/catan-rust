@@ -29,3 +29,4 @@ pub use action::Action;
 pub use board::Board;
 pub use legal::LegalActions;
 pub use state::{GameState, N_PLAYERS, Phase, PlayerState};
+pub use topology::PortLayout;
